@@ -1,0 +1,16 @@
+{
+  "rules": {
+    "omok": {
+      "$room": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((!data.exists() && newData.child('black').val() === auth.uid && !newData.child('white').exists() && newData.child('moves').val() === '' && newData.child('last').val() === '') || (data.exists() && !data.child('white').exists() && data.child('black').val() !== auth.uid && newData.child('white').val() === auth.uid && newData.child('black').val() === data.child('black').val() && newData.child('moves').val() === data.child('moves').val() && newData.child('last').val() === data.child('last').val()) || (data.child('white').exists() && newData.child('black').val() === data.child('black').val() && newData.child('white').val() === data.child('white').val() && auth.uid === data.child(data.child('moves').val().length % 4 === 0 ? 'black' : 'white').val() && newData.child('moves').val() === data.child('moves').val() + newData.child('last').val() && newData.child('last').val().length === 2 && !data.child('moves').val().contains(newData.child('last').val())) || ((data.child('black').val() === auth.uid || data.child('white').val() === auth.uid) && data.child('moves').val().length >= 18 && newData.child('moves').val() === '' && newData.child('last').val() === '' && newData.child('black').val() === data.child('white').val() && newData.child('white').val() === data.child('black').val()))",
+        ".validate": "newData.hasChildren(['black', 'moves', 'last'])",
+        "black": { ".validate": "newData.isString()" },
+        "white": { ".validate": "newData.isString()" },
+        "moves": { ".validate": "newData.isString()" },
+        "last": { ".validate": "newData.isString() && newData.val().matches(/^([A-O][a-o])?$/)" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}
