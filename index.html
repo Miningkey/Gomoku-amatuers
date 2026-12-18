@@ -145,7 +145,7 @@ const EMOTES = [
   { id: "gosu", file: "gosu.webp", name: "고수..." },
 ];
 // 파일마다 녹음 크기가 달라서 맞춘 음량
-const SOUNDS = { move: 2.5, last: 1, emote: 1, um: 1, gaekkul: 1, jwejwe: .6, boom: .5 };
+const SOUNDS = { move: 2.5, last: 1, bubble: 1, emote: 1, um: 1, gaekkul: 1, jwejwe: .6, boom: .5 };
 
 const $ = id => document.getElementById(id);
 const N = 15;
@@ -405,6 +405,7 @@ function showTalk(who, { text, emote }) {
     bubble.textContent = "";
     bubble.offsetWidth; // 같은 자리에 새 말이 떠도 애니메이션이 다시 시작되게
     bubble.textContent = text;
+    play("bubble", who);
     bubble.timer = setTimeout(() => bubble.textContent = "", 5000);
     return;
   }
