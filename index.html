@@ -20,17 +20,21 @@ button:disabled { opacity:.45; cursor:default; }
 h1 { font-size:56px; line-height:1.1; margin:0 0 28px; letter-spacing:-.03em; }
 #home > button { width:100%; }
 form { display:flex; gap:8px; margin-top:12px; }
-input { flex:1; min-width:0; padding:0 14px; border:1px solid var(--line); background:#1a3332; color:var(--ink); text-transform:uppercase; }
+input { flex:1; min-width:0; padding:0 14px; border:1px solid var(--line); background:#1a3332; color:var(--ink); }
 input::placeholder { color:var(--dim); text-transform:none; }
+#code { text-transform:uppercase; }
+#nick { width:100%; margin-bottom:12px; }
 
 .players { display:flex; justify-content:space-between; gap:8px; }
-.players span { display:flex; align-items:center; gap:8px; padding:6px 2px; color:var(--dim); border-bottom:3px solid transparent; }
+.players span { min-width:0; display:flex; align-items:center; gap:8px; padding:6px 2px; color:var(--dim); border-bottom:3px solid transparent; }
 .players .turn { color:var(--ink); font-weight:700; border-color:var(--wood); }
-.players i { width:20px; height:20px; border-radius:50%; }
+.players b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.players i { flex:none; width:20px; height:20px; border-radius:50%; }
 #status { min-height:32px; margin:10px 0; font-size:20px; font-weight:700; text-align:center; }
 .b { background:radial-gradient(circle at 35% 30%, #666, #111 60%); }
 .w { background:radial-gradient(circle at 35% 30%, #fff, #d5d3cc 80%); }
 
+#table { position:relative; }
 #board { display:grid; grid-template-columns:repeat(15,1fr); background:var(--wood); border-radius:4px; padding:4px; touch-action:manipulation; }
 #board button { position:relative; aspect-ratio:1; min-height:0; padding:0; border:0; border-radius:0; opacity:1;
   background:linear-gradient(var(--grid),var(--grid)) var(--x,0) 50%/var(--wd,100%) 1px no-repeat, linear-gradient(var(--grid),var(--grid)) 50% var(--y,0)/1px var(--ht,100%) no-repeat; }
@@ -43,6 +47,10 @@ input::placeholder { color:var(--dim); text-transform:none; }
 #board i.pick { opacity:.6; }
 #board i.last::after { content:""; position:absolute; inset:34%; border-radius:50%; background:var(--red); }
 #board i.win { box-shadow:0 0 0 3px var(--red); }
+#board .ban::after { content:"×"; position:absolute; inset:0; display:grid; place-items:center; color:var(--red); font-weight:700; font-size:26px; line-height:1; }
+#taunt { position:absolute; inset:0; display:grid; place-items:center; pointer-events:none; color:#fff; font-size:clamp(44px,14vw,84px); font-weight:900; text-align:center; -webkit-text-stroke:10px var(--red); paint-order:stroke fill; animation:taunt 3.2s both; }
+@keyframes taunt { 0% { transform:scale(0) rotate(-25deg); } 10% { transform:scale(1.2) rotate(-8deg); } 20%,40%,60% { transform:rotate(-12deg); } 30%,50%,70% { transform:rotate(-4deg); } 85% { transform:rotate(-8deg); opacity:1; } 100% { transform:rotate(-8deg); opacity:0; } }
+@media (prefers-reduced-motion:reduce) { @keyframes taunt { 0%,85% { opacity:1; } 100% { opacity:0; } } }
 #board :focus-visible { z-index:1; outline-offset:-1px; }
 .actions { display:flex; gap:8px; margin-top:12px; }
 .actions button { flex:1; }
@@ -53,6 +61,7 @@ input::placeholder { color:var(--dim); text-transform:none; }
 <main>
   <section id="home" hidden>
     <h1>오목</h1>
+    <input id="nick" aria-label="닉네임" placeholder="닉네임" maxlength="10" autocomplete="nickname">
     <button class="main" id="create">방 만들기</button>
     <form id="join">
       <input id="code" aria-label="방 코드" placeholder="방 코드" maxlength="6" autocomplete="off" required>
@@ -66,7 +75,10 @@ input::placeholder { color:var(--dim); text-transform:none; }
       <span id="pw"><i class="w"></i><b></b></span>
     </div>
     <div id="status" role="status"></div>
-    <div id="board"></div>
+    <div id="table">
+      <div id="board"></div>
+      <div id="taunt" aria-hidden="true" hidden></div>
+    </div>
     <div class="actions">
       <button class="main" id="share">친구 초대하기</button>
       <button class="main" id="put">여기에 두기</button>
@@ -92,13 +104,17 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebas
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import { getDatabase, ref, set, get, update, onValue, runTransaction } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
 
+const TAUNT = "병신! 하하"; // 진 사람 화면에 뜨는 말
+
 const $ = id => document.getElementById(id);
 const N = 15;
 const ROOM_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 // 한 수 = 행 대문자 + 열 소문자 ("Hh"가 정중앙). moves는 그걸 이어 붙인 기보.
 const cell = (r, c) => String.fromCharCode(65 + r) + String.fromCharCode(97 + c);
 
-let db, uid, room, state, pick, unsubscribe, busy = false;
+let db, uid, room, state, pick, unsubscribe, busy = false, nick = "";
+try { nick = localStorage.getItem("omok-nick") || ""; } catch {}
+$("nick").value = nick;
 
 const cells = {};
 for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
@@ -106,6 +122,8 @@ for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
   if ((r === 7 && c === 7) || ([3, 11].includes(r) && [3, 11].includes(c))) b.className = "star";
   b.onclick = () => {
     if (!canPlay() || stonesOf(state.moves)[k]) return;
+    $("msg").textContent = state.bans[k] ? `${state.bans[k]} 금수 자리예요.` : "";
+    if (state.bans[k]) return;
     if (pick === k) return put();
     pick = k;
     render();
@@ -120,49 +138,103 @@ function stonesOf(moves) {
   return s;
 }
 
-// 이긴 돌들의 목록, 없으면 null. 6목 이상도 승리(자유룰).
+const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
+const shift = (k, [dr, dc], n) => cell(k.charCodeAt(0) - 65 + dr * n, k.charCodeAt(1) - 97 + dc * n);
+
+// k를 지나 같은 색으로 이어진 돌들 (줄 순서대로)
+function runOf(s, k, dir) {
+  const line = [k];
+  for (let i = 1; s[shift(k, dir, i)] === s[k]; i++) line.push(shift(k, dir, i));
+  for (let i = -1; s[shift(k, dir, i)] === s[k]; i--) line.unshift(shift(k, dir, i));
+  return line;
+}
+
+// 렌주룰: 흑은 정확히 5목만, 백은 6목 이상도 승리
+const isWin = (color, line) => color === "b" ? line.length === 5 : line.length >= 5;
+
+// 이긴 돌들의 목록, 없으면 null
 function winLine(moves) {
   const s = stonesOf(moves), last = moves.slice(-2);
-  if (!last) return null;
-  const r = last.charCodeAt(0) - 65, c = last.charCodeAt(1) - 97;
-  for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
-    const line = [last];
-    for (const d of [1, -1])
-      for (let i = d; s[cell(r + dr * i, c + dc * i)] === s[last]; i += d) line.push(cell(r + dr * i, c + dc * i));
-    if (line.length >= 5) return line;
+  return last ? DIRS.map(d => runOf(s, last, d)).find(l => isWin(s[last], l)) ?? null : null;
+}
+
+const withBlack = (s, k) => ({ ...s, [k]: "b" });
+// k가 놓인 줄에서 k로부터 4칸 안의 빈칸들
+const gaps = (s, k, dir) => [-4, -3, -2, -1, 1, 2, 3, 4].map(n => shift(k, dir, n)).filter(e => cells[e] && !s[e]);
+
+// k를 포함하는 서로 다른 4의 개수. 열린 4는 완성할 곳이 둘이어도 돌 네 개가 같으므로 하나로 셈
+function foursOf(s, k, dir) {
+  const fours = new Set();
+  for (const e of gaps(s, k, dir)) {
+    const line = runOf(withBlack(s, e), e, dir);
+    if (line.length === 5 && line.includes(k)) fours.add(line.filter(x => x !== e).join());
   }
-  return null;
+  return fours.size;
+}
+
+// 한 수를 더해 열린 4가 되면 열린 3. 그 한 수가 금수이면 3으로 치지 않음
+function isOpenThree(s, k, dir) {
+  return gaps(s, k, dir).some(e => {
+    const t = withBlack(s, e), line = runOf(t, e, dir);
+    if (line.length !== 4 || !line.includes(k)) return false;
+    const ends = [shift(line[0], dir, -1), shift(line[3], dir, 1)];
+    return ends.every(x => cells[x] && !t[x] && runOf(withBlack(t, x), x, dir).length === 5)
+      && !DIRS.some(d => runOf(t, e, d).length === 5) && !banOf(s, e);
+  });
+}
+
+// 흑이 빈칸 k에 둘 수 없는 이유, 둘 수 있으면 null
+function banOf(stones, k) {
+  const s = withBlack(stones, k), lengths = DIRS.map(d => runOf(s, k, d).length);
+  if (lengths.includes(5)) return null;
+  if (lengths.some(n => n > 5)) return "장목(6목)";
+  if (DIRS.reduce((n, d) => n + foursOf(s, k, d), 0) >= 2) return "4-4";
+  return DIRS.filter(d => isOpenThree(s, k, d)).length >= 2 ? "3-3" : null;
+}
+
+function bansOf(moves) {
+  const bans = {}, s = stonesOf(moves);
+  if (moves.length % 4 || winLine(moves)) return bans;
+  for (const k in cells) {
+    const why = !s[k] && banOf(s, k);
+    if (why) bans[k] = why;
+  }
+  return bans;
 }
 
 const myColor = () => uid === state?.black ? "b" : uid === state?.white ? "w" : null;
 const turn = () => state.moves.length % 4 ? "w" : "b";
-const isOver = () => !!winLine(state.moves) || state.moves.length === N * N * 2;
+// 둘 곳이 없으면(금수만 남은 경우 포함) 무승부
+const isOver = () => !!winLine(state.moves) || state.moves.length / 2 + Object.keys(state.bans).length === N * N;
+const nameOf = c => state.names?.[c === "b" ? state.black : state.white] || (c === "b" ? "흑" : "백");
 const canPlay = () => !busy && state?.white && myColor() === turn() && !isOver();
 
 function render() {
-  const { moves, white } = state, me = myColor(), win = winLine(moves), over = isOver(), s = stonesOf(moves);
+  const { moves, white, bans } = state, me = myColor(), win = winLine(moves), over = isOver(), s = stonesOf(moves);
   const winner = win && s[win[0]];
   if (!canPlay() || s[pick]) pick = null;
 
   for (const [k, b] of Object.entries(cells)) {
     const color = s[k] || (k === pick && me);
     b.innerHTML = color ? `<i class="${color}${k === pick ? " pick" : ""}${win?.includes(k) ? " win" : k === moves.slice(-2) ? " last" : ""}"></i>` : "";
-    b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? (color === "b" ? "흑" : "백") + (k === pick ? " 선택됨" : "") : "빈칸"}`);
+    b.classList.toggle("ban", !over && !!bans[k]);
+    b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? (color === "b" ? "흑" : "백") + (k === pick ? " 선택됨" : "") : bans[k] ? "금수" : "빈칸"}`);
   }
 
   for (const [id, c] of [["pb", "b"], ["pw", "w"]]) {
-    const name = c === "b" ? "흑" : "백";
-    $(id).lastElementChild.textContent = c === "w" && !white ? "기다리는 중" : name + (me === c ? " (나)" : me ? " (친구)" : "");
+    $(id).lastElementChild.textContent = c === "w" && !white ? "기다리는 중" : nameOf(c) + (me === c ? " (나)" : "");
     $(id).className = white && !over && turn() === c ? "turn" : "";
   }
 
   $("status").textContent =
     !white ? `방 코드 ${room}` :
-    win ? (me ? (winner === me ? "이겼어요!" : "졌어요") : `${winner === "b" ? "흑" : "백"} 승리`) :
+    win ? (me ? (winner === me ? "이겼어요!" : TAUNT) : `${nameOf(winner)} 승리`) :
     over ? "무승부" :
-    !me ? `관전 중, ${turn() === "b" ? "흑" : "백"} 차례` :
-    turn() === me ? "내 차례예요" : "친구가 생각 중이에요";
+    !me ? `관전 중, ${nameOf(turn())} 차례` :
+    turn() === me ? "내 차례예요" : `${nameOf(turn())} 생각 중이에요`;
 
+  $("taunt").textContent = TAUNT;
+  $("taunt").hidden = !win || !me || winner === me;
   $("share").hidden = !!white;
   $("put").hidden = !white || !me || over;
   $("put").disabled = !pick;
@@ -186,19 +258,31 @@ $("again").onclick = () => attempt(() => {
   const finished = state.moves;
   // 둘이 동시에 눌러도 한 번만 새 판이 되도록 끝난 기보일 때만 초기화. 흑백은 교대.
   return runTransaction(ref(db, `omok/${room}`), r =>
-    r === null ? r : r.moves === finished ? { black: r.white, white: r.black, moves: "", last: "" } : undefined)
+    r === null ? r : r.moves === finished ? { ...r, black: r.white, white: r.black, moves: "", last: "" } : undefined)
     .catch(console.warn); // 거절 = 친구가 먼저 눌러 이미 새 판이 된 경우
 });
 
+function saveNick() {
+  nick = $("nick").value.trim();
+  if (!nick) {
+    $("msg").textContent = "닉네임을 입력해 주세요.";
+    $("nick").focus();
+    return false;
+  }
+  try { localStorage.setItem("omok-nick", nick); } catch {}
+  return true;
+}
+
 // shortcut: 방이 자동 삭제되지 않음(방당 1KB 미만), 많이 쌓이면 콘솔에서 omok 아래를 비우기
-$("create").onclick = () => attempt(async () => {
+$("create").onclick = () => saveNick() && attempt(async () => {
   const id = [...crypto.getRandomValues(new Uint8Array(6))].map(n => ROOM_CHARS[n % ROOM_CHARS.length]).join("");
-  await set(ref(db, `omok/${id}`), { black: uid, moves: "", last: "" });
+  await set(ref(db, `omok/${id}`), { black: uid, moves: "", last: "", names: { [uid]: nick } });
   location.hash = id;
 });
 
 $("join").onsubmit = e => {
   e.preventDefault();
+  if (!saveNick()) return;
   const id = $("code").value.trim().toUpperCase();
   if (location.hash === "#" + id) enter(); else location.hash = id;
 };
@@ -225,16 +309,22 @@ async function enter() {
   if (!id) return;
   const fail = text => { room = ""; $("home").hidden = false; $("msg").textContent = text; };
   if (!/^[A-Z0-9]{6}$/.test(id)) return fail("방 코드는 여섯 글자예요.");
+  if (!nick) {
+    $("code").value = id;
+    return fail("닉네임을 정하고 입장을 눌러 주세요.");
+  }
   try {
     const r = ref(db, `omok/${id}`), v = (await get(r)).val();
     if (room !== id) return;
     if (!v) return fail("없는 방이에요. 코드를 다시 확인해 주세요.");
     // 거절되면 그사이 다른 사람이 들어온 것이므로 관전으로 이어짐
-    if (!v.white && v.black !== uid) await set(ref(db, `omok/${id}/white`), uid).catch(console.warn);
+    if (!v.white && v.black !== uid) await update(ref(db, `omok/${id}`), { white: uid, [`names/${uid}`]: nick }).catch(console.warn);
+    else if ([v.black, v.white].includes(uid) && v.names?.[uid] !== nick) await set(ref(db, `omok/${id}/names/${uid}`), nick);
     if (room !== id) return;
     unsubscribe = onValue(r, snap => {
       if (!snap.exists()) return;
       state = snap.val();
+      state.bans = bansOf(state.moves);
       $("room").hidden = false;
       render();
     }, () => fail("방을 불러오지 못했어요."));
