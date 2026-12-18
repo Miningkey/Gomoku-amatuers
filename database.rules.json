@@ -3,12 +3,22 @@
     "omok": {
       "$room": {
         ".read": "auth != null",
-        ".write": "auth != null && ((!data.exists() && newData.child('black').val() === auth.uid && !newData.child('white').exists() && newData.child('moves').val() === '' && newData.child('last').val() === '') || (data.exists() && !data.child('white').exists() && data.child('black').val() !== auth.uid && newData.child('white').val() === auth.uid && newData.child('black').val() === data.child('black').val() && newData.child('moves').val() === data.child('moves').val() && newData.child('last').val() === data.child('last').val()) || (data.child('white').exists() && newData.child('black').val() === data.child('black').val() && newData.child('white').val() === data.child('white').val() && auth.uid === data.child(data.child('moves').val().length % 4 === 0 ? 'black' : 'white').val() && newData.child('moves').val() === data.child('moves').val() + newData.child('last').val() && newData.child('last').val().length === 2 && !data.child('moves').val().contains(newData.child('last').val())) || ((data.child('black').val() === auth.uid || data.child('white').val() === auth.uid) && data.child('moves').val().length >= 18 && newData.child('moves').val() === '' && newData.child('last').val() === '' && newData.child('black').val() === data.child('white').val() && newData.child('white').val() === data.child('black').val()))",
+        ".write": "auth != null && ((!data.exists() && newData.child('black').val() === auth.uid && !newData.child('white').exists() && newData.child('moves').val() === '' && newData.child('last').val() === '') || (data.exists() && !data.child('white').exists() && data.child('black').val() !== auth.uid && newData.child('white').val() === auth.uid && newData.child('black').val() === data.child('black').val() && newData.child('moves').val() === data.child('moves').val() && newData.child('last').val() === data.child('last').val()) || (data.child('white').exists() && !data.child('flip').exists() && newData.child('black').val() === data.child('black').val() && newData.child('white').val() === data.child('white').val() && auth.uid === data.child(data.child('moves').val().length % 4 === 0 ? 'black' : 'white').val() && newData.child('moves').val() === data.child('moves').val() + newData.child('last').val() && newData.child('last').val().length === 2 && !data.child('moves').val().contains(newData.child('last').val())) || ((data.child('black').val() === auth.uid || data.child('white').val() === auth.uid) && (data.child('moves').val().length >= 18 || data.child('flip').exists()) && !newData.child('flip').exists() && newData.child('moves').val() === '' && newData.child('last').val() === '' && newData.child('black').val() === data.child('white').val() && newData.child('white').val() === data.child('black').val()))",
         ".validate": "newData.hasChildren(['black', 'moves', 'last'])",
         "black": { ".validate": "newData.isString()" },
         "white": { ".validate": "newData.isString()" },
         "moves": { ".validate": "newData.isString()" },
         "last": { ".validate": "newData.isString() && newData.val().matches(/^([A-O][a-o])?$/)" },
+        "flip": {
+          ".write": "auth != null && !data.exists() && newData.exists() && data.parent().child('white').exists() && (data.parent().child('black').val() === auth.uid || data.parent().child('white').val() === auth.uid)",
+          ".validate": "(newData.parent().child('black').val() === newData.val() || newData.parent().child('white').val() === newData.val()) && (newData.val() === auth.uid || (data.parent().child('away').child(newData.val()).isNumber() && data.parent().child('away').child(newData.val()).val() <= now - 30000))"
+        },
+        "away": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (data.parent().parent().child('black').val() === $uid || data.parent().parent().child('white').val() === $uid)",
+            ".validate": "newData.isNumber() && newData.val() <= now && ($uid === auth.uid || newData.val() === data.val())"
+          }
+        },
         "names": {
           "$uid": {
             ".write": "auth != null && auth.uid === $uid && (data.parent().parent().child('black').val() === $uid || data.parent().parent().child('white').val() === $uid)",

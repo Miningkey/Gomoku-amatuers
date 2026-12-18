@@ -8,7 +8,7 @@
 :root { --bg:#213f3d; --ink:#eef3ee; --dim:#a9c2bb; --line:#3d5f5b; --wood:#dca95c; --grid:#6b4516; --red:#d8412f; }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
-body { margin:0; min-height:100dvh; background:var(--bg); color:var(--ink); font:16px/1.5 "Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif; word-break:keep-all; }
+body { margin:0; overflow-x:clip; min-height:100dvh; background:var(--bg); color:var(--ink); font:16px/1.5 "Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif; word-break:keep-all; }
 main { width:min(100%, 600px, 100dvh - 330px); min-width:min(100%, 420px); margin:auto; padding:16px 12px; }
 button, input { font:inherit; min-height:48px; border-radius:8px; }
 button { cursor:pointer; border:1px solid var(--line); background:none; color:var(--ink); padding:0 18px; }
@@ -49,7 +49,14 @@ input::placeholder { color:var(--dim); text-transform:none; }
 .b { background:radial-gradient(circle at 35% 30%, #666, #111 60%); }
 .w { background:radial-gradient(circle at 35% 30%, #fff, #d5d3cc 80%); }
 
-#table { position:relative; }
+#table { position:relative; perspective:900px; }
+#board.flipped { pointer-events:none; animation:flip 1.1s cubic-bezier(.3,.6,.4,1) both; }
+#board.flipped button { background:none; }
+#board.flipped .star::before { display:none; }
+#board.flipped i { animation:scatter 1s .15s ease-in both; }
+@keyframes flip { 35% { transform:translateY(-12%) rotateX(75deg); } 75% { transform:rotateX(190deg) rotateZ(9deg); } 100% { transform:scale(.88) rotateX(180deg) rotateZ(6deg); } }
+@keyframes scatter { to { transform:translate(var(--dx), var(--dy)) rotate(400deg); opacity:0; } }
+@media (prefers-reduced-motion:reduce) { #board.flipped, #board.flipped i { animation-duration:1ms; animation-delay:0s; } }
 #board { display:grid; grid-template-columns:repeat(15,1fr); background:var(--wood); border-radius:4px; padding:4px; touch-action:manipulation; }
 #board button { position:relative; aspect-ratio:1; min-height:0; padding:0; border:0; border-radius:0; opacity:1;
   background:linear-gradient(var(--grid),var(--grid)) var(--x,0) 50%/var(--wd,100%) 1px no-repeat, linear-gradient(var(--grid),var(--grid)) 50% var(--y,0)/1px var(--ht,100%) no-repeat; }
@@ -68,7 +75,7 @@ input::placeholder { color:var(--dim); text-transform:none; }
 @media (prefers-reduced-motion:reduce) { @keyframes taunt { 0%,85% { opacity:1; } 100% { opacity:0; } } }
 #board :focus-visible { z-index:1; outline-offset:-1px; }
 .actions { display:flex; gap:8px; margin-top:12px; }
-.actions button { flex:1; }
+.actions button { flex:1; padding:0 8px; }
 #chat { margin-top:8px; }
 #emotes { inset:auto 0 0; width:min(100%, 600px); margin:0 auto; padding:12px; border:0; border-radius:16px 16px 0 0; background:#1a3332; }
 #emotes:popover-open { display:grid; grid-template-columns:repeat(auto-fill, minmax(76px,1fr)); gap:8px; }
@@ -101,6 +108,7 @@ input::placeholder { color:var(--dim); text-transform:none; }
       <button class="main" id="share">친구 초대하기</button>
       <button class="main" id="put">여기에 두기</button>
       <button class="main" id="again">한 판 더</button>
+      <button id="flip">판 엎기</button>
       <button id="leave">나가기</button>
     </div>
     <form id="chat">
@@ -126,8 +134,9 @@ const firebaseConfig = {
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-import { getDatabase, ref, set, get, update, onValue, runTransaction } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
+import { getDatabase, ref, set, get, update, onValue, runTransaction, onDisconnect, remove, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
 
+const AWAY_MS = 30000; // 접속이 끊긴 뒤 이만큼 안 돌아오면 판이 엎어짐 (database.rules.json과 같은 값)
 const TAUNT = "병신! 하하"; // 진 사람 화면에 뜨는 말
 
 // 이모티콘 추가: emotes/ 에 그림을 넣고 한 줄 추가. sound를 안 쓰면 기본 효과음
@@ -145,7 +154,7 @@ const EMOTES = [
   { id: "gosu", file: "gosu.webp", name: "고수..." },
 ];
 // 파일마다 녹음 크기가 달라서 맞춘 음량
-const SOUNDS = { move: 2.5, last: 1, bubble: 1, emote: 1, um: 1, gaekkul: 1, jwejwe: .6, boom: .5 };
+const SOUNDS = { move: 2.5, last: 1, bubble: 1, flip: 1, emote: 1, um: 1, gaekkul: 1, jwejwe: .6, boom: .5 };
 
 const $ = id => document.getElementById(id);
 const N = 15;
@@ -183,7 +192,7 @@ const drawChar = c => {
     <circle cx="16" cy="41" r="3.5" fill="#f28b82" opacity=".7"/><circle cx="48" cy="41" r="3.5" fill="#f28b82" opacity=".7"/></svg>`;
 };
 
-let db, uid, room, state, pick, unsubscribe, busy = false, nick = "";
+let db, uid, room, state, pick, unsubscribe, busy = false, nick = "", stopPresence, awayTimer;
 try { nick = localStorage.getItem("omok-nick") || ""; } catch {}
 $("nick").value = nick;
 
@@ -199,6 +208,8 @@ for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
     pick = k;
     render();
   };
+  b.style.setProperty("--dx", `${Math.random() * 600 - 300}%`);
+  b.style.setProperty("--dy", `${Math.random() * -900 - 200}%`);
   cells[k] = b;
   $("board").append(b);
 }
@@ -275,19 +286,30 @@ function bansOf(moves) {
 
 const myColor = () => uid === state?.black ? "b" : uid === state?.white ? "w" : null;
 const turn = () => state.moves.length % 4 ? "w" : "b";
+// 5목이 판 엎기보다 우선이라, 진 뒤에 엎어도 결과는 그대로
+function winnerOf() {
+  const line = winLine(state.moves);
+  if (line) return stonesOf(state.moves)[line[0]];
+  return state.flip ? (state.flip === state.black ? "w" : "b") : null;
+}
+const other = c => c === "b" ? "w" : "b";
+const opponent = () => ({ b: state.white, w: state.black })[myColor()];
+const isAway = who => !!state.away?.[who];
 // 둘 곳이 없으면(금수만 남은 경우 포함) 무승부
-const isOver = () => !!winLine(state.moves) || state.moves.length / 2 + Object.keys(state.bans).length === N * N;
+const isOver = () => !!winnerOf() || state.moves.length / 2 + Object.keys(state.bans).length === N * N;
 const nameOf = c => state.names?.[c === "b" ? state.black : state.white] || (c === "b" ? "흑" : "백");
 const canPlay = () => !busy && state?.white && myColor() === turn() && !isOver();
 
 function render() {
-  const { moves, white, bans } = state, me = myColor(), win = winLine(moves), over = isOver(), s = stonesOf(moves);
-  const winner = win && s[win[0]];
+  const { moves, white, bans, flip } = state, me = myColor(), win = winLine(moves), over = isOver(), s = stonesOf(moves);
+  const winner = winnerOf(), flipped = !win && !!flip, friendAway = !!me && isAway(opponent());
+  $("board").classList.toggle("flipped", flipped);
   if (!canPlay() || s[pick]) pick = null;
 
   for (const [k, b] of Object.entries(cells)) {
     const color = s[k] || (k === pick && me);
-    b.innerHTML = color ? `<i class="${color}${k === pick ? " pick" : ""}${win?.includes(k) ? " win" : k === moves.slice(-2) ? " last" : ""}"></i>` : "";
+    const html = color ? `<i class="${color}${k === pick ? " pick" : ""}${win?.includes(k) ? " win" : k === moves.slice(-2) ? " last" : ""}"></i>` : "";
+    if (b.html !== html) b.innerHTML = b.html = html; // 그대로인 돌을 다시 그리면 흩어지는 애니메이션이 반복됨
     b.classList.toggle("ban", !over && !!bans[k]);
     b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? (color === "b" ? "흑" : "백") + (k === pick ? " 선택됨" : "") : bans[k] ? "금수" : "빈칸"}`);
   }
@@ -298,23 +320,30 @@ function render() {
     const seat = $(id), [char, name] = seat.children;
     if (char.dataset.color !== c) { char.dataset.color = c; char.innerHTML = drawChar(c); }
     name.textContent = c === "w" && !white ? "기다리는 중" : `${nameOf(c)} (${me === c ? "나, " : ""}${c === "b" ? "흑" : "백"})`;
-    seat.classList.toggle("empty", c === "w" && !white);
+    seat.classList.toggle("empty", (c === "w" && !white) || isAway(c === "b" ? state.black : white));
     seat.classList.toggle("turn", !!white && !over && turn() === c);
   }
 
   $("status").textContent =
     !white ? `방 코드 ${room}` :
-    win ? (me ? (winner === me ? "이겼어요!" : TAUNT) : `${nameOf(winner)} 승리`) :
+    flipped && winner === me ? `${nameOf(other(winner))} 판 엎음! 이겼어요!` :
+    flipped && !me ? `${nameOf(other(winner))} 판 엎음! ${nameOf(winner)} 승리` :
+    winner ? (me ? (winner === me ? "이겼어요!" : TAUNT) : `${nameOf(winner)} 승리`) :
     over ? "무승부" :
+    friendAway ? `${nameOf(other(me))} 나감, ${AWAY_MS / 1000}초 뒤 판 엎어짐` :
     !me ? `관전 중, ${nameOf(turn())} 차례` :
     turn() === me ? "내 차례예요" : `${nameOf(turn())} 생각 중이에요`;
 
   $("taunt").textContent = TAUNT;
-  $("taunt").hidden = !win || !me || winner === me;
+  $("taunt").hidden = !winner || !me || winner === me;
+  $("taunt").style.animationDelay = flipped ? "1s" : "";
   $("share").hidden = !!white;
   $("put").hidden = !white || !me || over;
   $("put").disabled = !pick;
   $("again").hidden = !over || !me;
+  $("again").disabled = friendAway;
+  $("again").textContent = friendAway ? "친구가 나갔어요" : "한 판 더";
+  $("flip").hidden = !white || !me || over;
   $("chat").hidden = !me;
 }
 
@@ -332,10 +361,10 @@ const put = () => attempt(() => update(ref(db, `omok/${room}`), { moves: state.m
 $("put").onclick = put;
 
 $("again").onclick = () => attempt(() => {
-  const finished = state.moves;
+  const { moves, flip } = state;
   // 둘이 동시에 눌러도 한 번만 새 판이 되도록 끝난 기보일 때만 초기화. 흑백은 교대.
   return runTransaction(ref(db, `omok/${room}`), r =>
-    r === null ? r : r.moves === finished ? { ...r, black: r.white, white: r.black, moves: "", last: "" } : undefined)
+    r === null ? r : r.moves === moves && r.flip === flip ? { ...r, flip: null, black: r.white, white: r.black, moves: "", last: "" } : undefined)
     .catch(console.warn); // 거절 = 친구가 먼저 눌러 이미 새 판이 된 경우
 });
 
@@ -363,7 +392,42 @@ $("join").onsubmit = e => {
   const id = $("code").value.trim().toUpperCase();
   if (location.hash === "#" + id) enter(); else location.hash = id;
 };
-$("leave").onclick = () => { location.hash = ""; };
+// 실수로 눌러 지는 일이 없게 두 번 눌러야 실행
+function confirmTap(button, question, action) {
+  const label = button.textContent;
+  let timer;
+  const reset = () => { clearTimeout(timer); timer = null; button.textContent = label; };
+  button.onclick = () => {
+    if (timer || !(state?.white && myColor() && !isOver())) { reset(); return action(); }
+    button.textContent = question;
+    timer = setTimeout(reset, 3000);
+  };
+}
+const flipBoard = who => set(ref(db, `omok/${room}/flip`), who);
+confirmTap($("flip"), "진짜 엎어요?", () => !isOver() && attempt(() => flipBoard(uid)));
+confirmTap($("leave"), "엎고 나가요?", () => { location.hash = ""; });
+
+// 접속이 끊기면 서버가 away에 시각을 남기고, 돌아오면 지움
+function startPresence(id) {
+  const away = ref(db, `omok/${id}/away/${uid}`);
+  const off = onValue(ref(db, ".info/connected"), snap => {
+    if (!snap.val()) return;
+    onDisconnect(away).set(serverTimestamp()).catch(console.warn);
+    remove(away).catch(console.warn);
+  });
+  return () => {
+    off();
+    onDisconnect(away).cancel().catch(console.warn);
+    set(away, serverTimestamp()).catch(console.warn);
+  };
+}
+
+// 친구가 나간 채로 시간이 지나면 남은 사람 쪽에서 판을 엎음
+function watchAway() {
+  const gone = state.white && myColor() && !isOver() && isAway(opponent());
+  if (!gone) { clearTimeout(awayTimer); awayTimer = null; return; }
+  awayTimer ??= setTimeout(() => flipBoard(opponent()).catch(console.warn), AWAY_MS + 1000);
+}
 
 $("share").onclick = async () => {
   try {
@@ -436,11 +500,15 @@ function listenTalk(id) {
 }
 
 async function enter() {
+  const next = location.hash.slice(1).toUpperCase();
+  if (room && room !== next && state?.white && myColor() && !isOver()) flipBoard(uid).catch(console.warn);
+  stopPresence?.();
   unsubscribe?.();
-  unsubscribe = state = pick = null;
+  clearTimeout(awayTimer);
+  stopPresence = awayTimer = unsubscribe = state = pick = null;
   $("msg").textContent = "";
   for (const el of document.querySelectorAll(".bubble")) el.textContent = "";
-  const id = room = location.hash.slice(1).toUpperCase();
+  const id = room = next;
   $("home").hidden = !!id;
   $("room").hidden = true;
   if (!id) return;
@@ -460,10 +528,14 @@ async function enter() {
     if (room !== id) return;
     const offTalk = listenTalk(id), offRoom = onValue(r, snap => {
       if (!snap.exists()) return;
-      const before = state?.moves.length;
+      const before = state;
       state = snap.val();
       state.bans = bansOf(state.moves);
-      if (state.moves.length > before) play(isOver() ? "last" : "move", "move");
+      if (before && state.flip && !before.flip) play("flip", "move");
+      else if (state.moves.length > before?.moves.length) play(isOver() ? "last" : "move", "move");
+      if (myColor()) stopPresence ??= startPresence(id);
+      if (isOver()) $("msg").textContent = "";
+      watchAway();
       $("room").hidden = false;
       render();
     }, () => fail("방을 불러오지 못했어요."));
