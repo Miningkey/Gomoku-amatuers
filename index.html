@@ -9,7 +9,7 @@
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 body { margin:0; min-height:100dvh; background:var(--bg); color:var(--ink); font:16px/1.5 "Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif; word-break:keep-all; }
-main { width:min(100%, 600px, 100dvh - 200px); min-width:min(100%, 320px); margin:auto; padding:16px 12px; }
+main { width:min(100%, 600px, 100dvh - 330px); min-width:min(100%, 420px); margin:auto; padding:16px 12px; }
 button, input { font:inherit; min-height:48px; border-radius:8px; }
 button { cursor:pointer; border:1px solid var(--line); background:none; color:var(--ink); padding:0 18px; }
 button.main { background:var(--wood); border-color:var(--wood); color:#2b1a05; font-weight:700; }
@@ -25,12 +25,27 @@ input::placeholder { color:var(--dim); text-transform:none; }
 #code { text-transform:uppercase; }
 #nick { width:100%; margin-bottom:12px; }
 
-.players { display:flex; justify-content:space-between; gap:8px; }
-.players span { min-width:0; display:flex; align-items:center; gap:8px; padding:6px 2px; color:var(--dim); border-bottom:3px solid transparent; }
-.players .turn { color:var(--ink); font-weight:700; border-color:var(--wood); }
-.players b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.players i { flex:none; width:20px; height:20px; border-radius:50%; }
-#status { min-height:32px; margin:10px 0; font-size:20px; font-weight:700; text-align:center; }
+.seat { position:relative; display:flex; align-items:center; gap:10px; height:60px; color:var(--dim); }
+.seat b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-bottom:3px solid transparent; }
+.seat.turn b { color:var(--ink); border-color:var(--wood); }
+.seat.turn .char { animation:hop 1s ease-in-out infinite; }
+.seat.empty .char { opacity:.3; }
+.char { flex:none; width:56px; height:56px; transform-origin:bottom; }
+.char svg { display:block; width:100%; height:100%; }
+.eyes { transform-origin:50% 32px; animation:blink 4s infinite; }
+@keyframes hop { 50% { transform:translateY(-4px) scaleY(1.03); } }
+@keyframes blink { 0%,94%,100% { transform:none; } 97% { transform:scaleY(.1); } }
+.bubble { position:absolute; left:68px; z-index:2; max-width:calc(100% - 68px); padding:6px 12px; border-radius:14px; background:#fff; color:#1b2b2a; font-size:15px; line-height:1.3; overflow-wrap:anywhere; animation:pop .2s; }
+.bubble:empty { display:none; }
+.bubble::before { content:""; position:absolute; left:-7px; top:calc(50% - 6px); border:6px solid transparent; border-left:0; border-right:8px solid #fff; }
+@keyframes pop { from { transform:scale(.5); } }
+.emote { position:absolute; left:0; z-index:3; width:120px; height:120px; object-fit:contain; border-radius:12px; pointer-events:none; animation:rise 2.6s both; }
+#me .emote { bottom:52px; --from:60px; --to:-24px; transform-origin:bottom left; }
+#you .emote { top:52px; --from:-60px; --to:24px; transform-origin:top left; }
+@keyframes rise { 0% { transform:translateY(var(--from)) scale(.1); } 12% { transform:scale(1.15); } 20%,80% { transform:none; opacity:1; } 100% { transform:translateY(var(--to)); opacity:0; } }
+@media (prefers-reduced-motion:reduce) { .seat.turn .char, .eyes, .bubble { animation:none; } @keyframes rise { 0%,85% { opacity:1; } 100% { opacity:0; } } }
+
+#status { min-height:30px; margin:0 0 6px; font-size:20px; font-weight:700; text-align:center; }
 .b { background:radial-gradient(circle at 35% 30%, #666, #111 60%); }
 .w { background:radial-gradient(circle at 35% 30%, #fff, #d5d3cc 80%); }
 
@@ -54,6 +69,11 @@ input::placeholder { color:var(--dim); text-transform:none; }
 #board :focus-visible { z-index:1; outline-offset:-1px; }
 .actions { display:flex; gap:8px; margin-top:12px; }
 .actions button { flex:1; }
+#chat { margin-top:8px; }
+#emotes { inset:auto 0 0; width:min(100%, 600px); margin:0 auto; padding:12px; border:0; border-radius:16px 16px 0 0; background:#1a3332; }
+#emotes:popover-open { display:grid; grid-template-columns:repeat(auto-fill, minmax(76px,1fr)); gap:8px; }
+#emotes button { min-height:0; padding:0; aspect-ratio:1; overflow:hidden; }
+#emotes img { display:block; width:100%; height:100%; object-fit:cover; }
 #msg { text-align:center; color:#ffd0c4; }
 </style>
 </head>
@@ -70,21 +90,25 @@ input::placeholder { color:var(--dim); text-transform:none; }
   </section>
 
   <section id="room" hidden>
-    <div class="players">
-      <span id="pb"><i class="b"></i><b></b></span>
-      <span id="pw"><i class="w"></i><b></b></span>
-    </div>
+    <div class="seat" id="you"><div class="char"></div><b></b><div class="bubble" role="status"></div></div>
     <div id="status" role="status"></div>
     <div id="table">
       <div id="board"></div>
       <div id="taunt" aria-hidden="true" hidden></div>
     </div>
+    <div class="seat" id="me"><div class="char"></div><b></b><div class="bubble" role="status"></div></div>
     <div class="actions">
       <button class="main" id="share">친구 초대하기</button>
       <button class="main" id="put">여기에 두기</button>
       <button class="main" id="again">한 판 더</button>
       <button id="leave">나가기</button>
     </div>
+    <form id="chat">
+      <button type="button" popovertarget="emotes" aria-label="이모티콘">😀</button>
+      <input id="text" aria-label="채팅" placeholder="채팅" maxlength="40" autocomplete="off" enterkeyhint="send">
+      <button>보내기</button>
+    </form>
+    <div id="emotes" popover></div>
   </section>
   <p id="msg" role="alert"></p>
 </main>
@@ -106,11 +130,58 @@ import { getDatabase, ref, set, get, update, onValue, runTransaction } from "htt
 
 const TAUNT = "병신! 하하"; // 진 사람 화면에 뜨는 말
 
+// 이모티콘 추가: emotes/ 에 그림을 넣고 한 줄 추가. sound를 안 쓰면 기본 효과음
+const EMOTES = [
+  { id: "um", file: "um.jpg", name: "엄", sound: "um" },
+  { id: "yee", file: "yee.jpg", name: "예에?" },
+  { id: "eongeong", file: "eongeong.jpg", name: "엉엉슨한 상황" },
+  { id: "gaekkul", file: "gaekkul.jpg", name: "개꿀쌉야르", sound: "gaekkul" },
+  { id: "jwejwe", file: "jwejwe.jpg", name: "줴줴이야", sound: "jwejwe" },
+  { id: "eoheu", file: "eoheu.webp", name: "어흐" },
+  { id: "nagara", file: "nagara.jpg", name: "넌 나가라" },
+  { id: "yoi", file: "yoi.jpg", name: "요이!" },
+  { id: "boom", file: "boom.webp", name: "터져서 없어짐", sound: "boom" },
+  { id: "stare", file: "stare.webp", name: "빤히" },
+  { id: "gosu", file: "gosu.webp", name: "고수..." },
+];
+// 파일마다 녹음 크기가 달라서 맞춘 음량
+const SOUNDS = { move: 2.5, last: 1, emote: 1, um: 1, gaekkul: 1, jwejwe: .6, boom: .5 };
+
 const $ = id => document.getElementById(id);
 const N = 15;
 const ROOM_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 // 한 수 = 행 대문자 + 열 소문자 ("Hh"가 정중앙). moves는 그걸 이어 붙인 기보.
 const cell = (r, c) => String.fromCharCode(65 + r) + String.fromCharCode(97 + c);
+
+const audio = new AudioContext(), buffers = {}, playing = {};
+for (const name in SOUNDS) fetch(`sounds/${name}.mp3`).then(r => r.arrayBuffer()).then(d => audio.decodeAudioData(d))
+  .then(b => buffers[name] = b).catch(e => console.warn("효과음을 불러오지 못함", name, e));
+// 브라우저는 화면을 한 번 누른 뒤에만 소리를 허용함
+for (const type of ["click", "keydown"]) addEventListener(type, () => audio.resume(), true);
+
+// 같은 channel의 이전 소리는 끊고 재생
+function play(name, channel) {
+  if (audio.state !== "running" || !buffers[name]) return;
+  playing[channel]?.stop();
+  const source = playing[channel] = audio.createBufferSource(), gain = audio.createGain();
+  source.buffer = buffers[name];
+  gain.gain.value = SOUNDS[name];
+  source.connect(gain).connect(audio.destination);
+  source.start();
+}
+
+// 흑돌이·백돌이
+const drawChar = c => {
+  const [body, edge, ink, band] = c === "b" ? ["#2b2b2b", "#0c0c0c", "#fff", "#d8412f"] : ["#fbfaf5", "#c9c6ba", "#222", "#3b7dd8"];
+  return `<svg viewBox="0 0 64 64" aria-hidden="true">
+    <ellipse cx="23" cy="59" rx="7" ry="4" fill="${edge}"/><ellipse cx="41" cy="59" rx="7" ry="4" fill="${edge}"/>
+    <path d="M55 20l8-5-1 8 1 6-8-5z" fill="${band}"/>
+    <circle cx="32" cy="33" r="25" fill="${body}" stroke="${edge}" stroke-width="2"/>
+    <path d="M10 21a25 25 0 0 1 44 0l1.5 5q-23.5-7-47 0z" fill="${band}"/>
+    <g class="eyes" fill="${ink}"><circle cx="23" cy="35" r="3.5"/><circle cx="41" cy="35" r="3.5"/></g>
+    <path d="M27 42q5 5 10 0" fill="none" stroke="${ink}" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="16" cy="41" r="3.5" fill="#f28b82" opacity=".7"/><circle cx="48" cy="41" r="3.5" fill="#f28b82" opacity=".7"/></svg>`;
+};
 
 let db, uid, room, state, pick, unsubscribe, busy = false, nick = "";
 try { nick = localStorage.getItem("omok-nick") || ""; } catch {}
@@ -221,9 +292,14 @@ function render() {
     b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? (color === "b" ? "흑" : "백") + (k === pick ? " 선택됨" : "") : bans[k] ? "금수" : "빈칸"}`);
   }
 
-  for (const [id, c] of [["pb", "b"], ["pw", "w"]]) {
-    $(id).lastElementChild.textContent = c === "w" && !white ? "기다리는 중" : nameOf(c) + (me === c ? " (나)" : "");
-    $(id).className = white && !over && turn() === c ? "turn" : "";
+  // 관전자에게는 흑이 아래
+  const mine = me || "b";
+  for (const [id, c] of [["me", mine], ["you", mine === "b" ? "w" : "b"]]) {
+    const seat = $(id), [char, name] = seat.children;
+    if (char.dataset.color !== c) { char.dataset.color = c; char.innerHTML = drawChar(c); }
+    name.textContent = c === "w" && !white ? "기다리는 중" : `${nameOf(c)} (${me === c ? "나, " : ""}${c === "b" ? "흑" : "백"})`;
+    seat.classList.toggle("empty", c === "w" && !white);
+    seat.classList.toggle("turn", !!white && !over && turn() === c);
   }
 
   $("status").textContent =
@@ -239,6 +315,7 @@ function render() {
   $("put").hidden = !white || !me || over;
   $("put").disabled = !pick;
   $("again").hidden = !over || !me;
+  $("chat").hidden = !me;
 }
 
 async function attempt(action) {
@@ -299,10 +376,69 @@ $("share").onclick = async () => {
   }
 };
 
+// 사람마다 마지막 말 하나만 저장 (대화 기록은 남지 않음)
+function say(message) {
+  set(ref(db, `talk/${room}/${uid}`), { ...message, at: Date.now() }).catch(e => {
+    console.error(e);
+    $("msg").textContent = "보내지 못했어요. Firebase 규칙을 확인해 주세요.";
+  });
+}
+
+$("chat").onsubmit = e => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  $("text").value = "";
+  if (text) say({ text });
+};
+
+for (const { id, file, name } of EMOTES) {
+  const b = document.createElement("button");
+  b.innerHTML = `<img src="emotes/${file}" alt="${name}">`;
+  b.onclick = () => { $("emotes").hidePopover(); say({ emote: id }); };
+  $("emotes").append(b);
+}
+
+function showTalk(who, { text, emote }) {
+  const seat = $(who === (myColor() ? uid : state.black) ? "me" : "you"), bubble = seat.querySelector(".bubble");
+  if (text) {
+    clearTimeout(bubble.timer);
+    bubble.textContent = "";
+    bubble.offsetWidth; // 같은 자리에 새 말이 떠도 애니메이션이 다시 시작되게
+    bubble.textContent = text;
+    bubble.timer = setTimeout(() => bubble.textContent = "", 5000);
+    return;
+  }
+  const found = EMOTES.find(x => x.id === emote);
+  if (!found) return;
+  seat.querySelector(".emote")?.remove();
+  const img = new Image();
+  img.className = "emote";
+  img.src = `emotes/${found.file}`;
+  img.alt = found.name;
+  img.onanimationend = () => img.remove();
+  seat.append(img);
+  play(found.sound || "emote", who);
+}
+
+function listenTalk(id) {
+  let seen;
+  return onValue(ref(db, `talk/${id}`), snap => {
+    const all = snap.val() || {}, first = !seen;
+    seen ??= {};
+    for (const who in all) {
+      if (all[who].at <= (seen[who] ?? 0)) continue;
+      seen[who] = all[who].at;
+      // 입장 전에 한 말은 다시 띄우지 않음
+      if (!first && state) showTalk(who, all[who]);
+    }
+  }, console.warn);
+}
+
 async function enter() {
   unsubscribe?.();
   unsubscribe = state = pick = null;
   $("msg").textContent = "";
+  for (const el of document.querySelectorAll(".bubble")) el.textContent = "";
   const id = room = location.hash.slice(1).toUpperCase();
   $("home").hidden = !!id;
   $("room").hidden = true;
@@ -321,13 +457,16 @@ async function enter() {
     if (!v.white && v.black !== uid) await update(ref(db, `omok/${id}`), { white: uid, [`names/${uid}`]: nick }).catch(console.warn);
     else if ([v.black, v.white].includes(uid) && v.names?.[uid] !== nick) await set(ref(db, `omok/${id}/names/${uid}`), nick);
     if (room !== id) return;
-    unsubscribe = onValue(r, snap => {
+    const offTalk = listenTalk(id), offRoom = onValue(r, snap => {
       if (!snap.exists()) return;
+      const before = state?.moves.length;
       state = snap.val();
       state.bans = bansOf(state.moves);
+      if (state.moves.length > before) play(isOver() ? "last" : "move", "move");
       $("room").hidden = false;
       render();
     }, () => fail("방을 불러오지 못했어요."));
+    unsubscribe = () => { offTalk(); offRoom(); };
   } catch (e) { console.error(e); if (room === id) fail("방을 불러오지 못했어요. Firebase 규칙을 확인해 주세요."); }
 }
 
