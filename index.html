@@ -191,7 +191,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebas
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import { getDatabase, ref, set, get, update, onValue, runTransaction, onDisconnect, remove, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
 
-import { N, ALL, AUGS, PIECES, TIERS, ROUND_TURNS, actKey, block, gameOf, other, resolve, runSteps } from "./rules.js?v=3"; // rules.js를 고치면 숫자를 올려 옛 캐시와 섞이지 않게
+import { N, ALL, AUGS, PIECES, TIERS, ROUND_TURNS, actKey, block, gameOf, other, resolve, runSteps } from "./rules.js?v=4"; // rules.js를 고치면 숫자를 올려 옛 캐시와 섞이지 않게
 
 const AWAY_MS = 30000; // 접속이 끊긴 뒤 이만큼 안 돌아오면 판이 엎어짐 (database.rules.json과 같은 값)
 const TAUNT = "병신! 하하"; // 진 사람 화면에 뜨는 말
@@ -332,8 +332,7 @@ function render() {
 
   const fx = !over && game.turns < game.fx?.[me]?.until && game.fx[me].type;
   for (const type of ["dizzy", "gray", "disco", "blur"]) $("board").classList.toggle(type, fx === type);
-  // 네 칸이 모두 그대로인 큰 돌만 하나로 그림
-  const bigs = ALL.filter(k => s["#" + k] && block(k).every(n => s[n] === s["#" + k] && !s["@" + n]));
+  const bigs = ALL.filter(k => s["#" + k] === k);
   const covered = new Set(bigs.flatMap(k => block(k).slice(1)));
 
   for (const [k, b] of Object.entries(cells)) {

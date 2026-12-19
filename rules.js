@@ -84,9 +84,9 @@ export const TIERS = { silver: "실버", gold: "골드", prism: "프리즘" };
 export const PIECES = { N: "♞", K: "♚", B: "♝", R: "♜", Q: "♛" };
 
 // 돌에 딸린 정보는 판에 "기호+칸"으로 함께 저장해 복사·되돌리기가 저절로 되게 함
-// 돌을 따라다님: @ 체스 기물, ? 투명이 풀리는 수, * 폭탄이 터지는 수, z 좀비가 무는 수, i 임포스터 "주인+드러나는 수", c 고양이가 떠나는 수, ~ 가짜 돌 "주인+사라지는 수"
-// 칸에 남음: # 큰 돌의 왼쪽 위 칸, ! 지뢰, & 핵이 떨어지는 수
-const TAGS = ["@", "?", "*", "z", "i", "c", "~"];
+// 돌을 따라다님: @ 체스 기물, ? 투명이 풀리는 수, * 폭탄이 터지는 수, z 좀비가 무는 수, i 임포스터 "주인+드러나는 수", c 고양이가 떠나는 수, ~ 가짜 돌 "주인+사라지는 수", # 큰 돌의 왼쪽 위 칸(네 칸 모두에 저장)
+// 칸에 남음: ! 지뢰, & 핵이 떨어지는 수
+const TAGS = ["@", "?", "*", "z", "i", "c", "~", "#"];
 const del = (s, k) => { delete s[k]; for (const t of TAGS) delete s[t + k]; };
 const set = (s, k, v) => { del(s, k); s[k] = v; };
 const copy = (from, a, s, b) => { del(s, b); for (const t of ["", ...TAGS]) if (from[t + a]) s[t + b] = from[t + a]; };
@@ -98,6 +98,18 @@ const square = k => within(k, 1);
 const cross = k => { const [r, c] = rc(k); return [k, cell(r - 1, c), cell(r + 1, c), cell(r, c - 1), cell(r, c + 1)]; };
 const inner = k => square(k).length === 9;
 export const block = k => { const [r, c] = rc(k); return [k, cell(r, c + 1), cell(r + 1, c), cell(r + 1, c + 1)]; };
+const unitOf = (s, k) => s["#" + k] ? block(s["#" + k]) : [k];
+const recolor = (s, k, c) => { for (const n of unitOf(s, k)) s[n] = c; };
+// 큰 돌은 돌 하나로 다룸: 통째로 옮겨졌으면 큰 돌을 유지하고, 한 칸만 옮겨졌으면 그 칸만 보통 돌로 남고, 한 칸이라도 없어졌으면 모두 사라짐
+function settle(s) {
+  const bigs = {};
+  for (const k of ALL) if (s["#" + k]) (bigs[s["#" + k]] ??= []).push(k);
+  for (const [home, cells] of Object.entries(bigs)) {
+    if (cells.length === 4 && block(cells[0]).every(n => cells.includes(n))) { for (const n of cells) s["#" + n] = cells[0]; continue; }
+    const keep = cells.find(n => !block(home).includes(n));
+    for (const n of cells) if (n === keep) delete s["#" + n]; else del(s, n);
+  }
+}
 const mirror = k => { const [r, c] = rc(k); return cell(N - 1 - r, N - 1 - c); };
 const isStone = v => v === "b" || v === "w";
 const DIRS8 = DIRS.flatMap(([a, b]) => [[a, b], [-a, -b]]);
@@ -176,7 +188,7 @@ export const AUGS = {
       { say: "밀려날 옆 빈칸", near: true, ok: (s, k, x) => !s[k] && gap(k, x.t[0]) === 1, run: (s, k, x) => { move(s, x.t[0], k); set(s, x.t[0], x.me); } }] },
   move2: { tier: "silver", name: "이사", desc: "내 돌 1개를 원하는 빈칸으로 옮기고, 내 돌 1개를 더 둔다.", steps: [lift, drop, PUT] },
   dye: { tier: "silver", name: "물들이기", desc: "내 돌 1개를 버리고 상대 돌 1개를 내 돌로 바꾼다.",
-    steps: [{ ...lift, say: "버릴 내 돌", run: del }, { say: "물들일 상대 돌", ok: erase.ok, run: (s, k, x) => { s[k] = x.me; } }] },
+    steps: [{ ...lift, say: "버릴 내 돌", run: del }, { say: "물들일 상대 돌", ok: erase.ok, run: (s, k, x) => recolor(s, k, x.me) }] },
   quake: { tier: "silver", name: "지진", desc: "내 돌 1개를 둔 뒤, 그 주변 5×5 안의 돌이 모두 무작위로 뒤섞인다.", steps: [{ ...PUT, say: "진원지로 삼을 빈칸" }],
     finish: (s, x, next) => {
       const area = within(x.t[0], 2), old = { ...s }, to = area.map(k => [next(), k]).sort((a, b) => a[0] - b[0]).map(v => v[1]);
@@ -251,7 +263,7 @@ export const AUGS = {
       g.news.push(`가챠 결과: ${TIERS[AUGS[id].tier]} ${AUGS[id].name}!`);
     } },
   ball: { tier: "gold", name: "포획 볼", desc: "내 돌 1개를 두고, 상대 돌 1개에 볼을 던진다. 절반의 확률로 잡혀서 내 돌이 된다.", steps: [PUT, { ...erase, say: "볼을 던질 상대 돌", run() {} }],
-    finish: (s, x, next) => { if (next() < .5) s[x.t[1]] = x.me; } },
+    finish: (s, x, next) => { if (next() < .5) recolor(s, x.t[1], x.me); } },
   nuke: { tier: "gold", name: "핵 발사 감지", desc: "내 돌 1개를 두고 좌표를 찍는다. 서로 1수를 두면 핵이 떨어져 5×5 안의 모든 것이 사라진다.",
     steps: [PUT, { say: "핵을 떨어뜨릴 중심", ok: () => true, run: (s, k, x) => { s["&" + k] = x.turns + 3; } }] },
   zombie: { tier: "gold", name: "좀비", desc: "내 돌로 치는 좀비를 둔다. 서로 2수 뒤부터, 붙어 있는 상대 돌이 있으면 1개를 물어 내 돌로 만들고 좀비는 사라진다.",
@@ -267,8 +279,8 @@ export const AUGS = {
   strike: { tier: "prism", name: "정밀 타격", desc: "십자 5칸 안의 상대 돌만 모두 없앤다.",
     steps: [{ say: "타격 중심", ok: () => true, run: (s, k, x) => cross(k).forEach(n => { if (s[n] === x.foe) del(s, n); }) }] },
   guard: { tier: "prism", name: "구사일생", desc: "상대가 오목을 완성하면 마지막 돌이 사라져 한 번 버틴다. (자동)", passive: true },
-  big: { tier: "prism", name: "큰 돌", desc: "내 돌 4개를 뭉쳐서 2×2칸짜리 큰 돌을 둔다. 4칸 모두 내 돌로 친다.",
-    steps: [{ ...lift, say: "뭉칠 내 돌", run: del }, { ...lift, say: "뭉칠 내 돌", run: del }, { ...lift, say: "뭉칠 내 돌", run: del }, { ...lift, say: "뭉칠 내 돌", run: del }, { say: "큰 돌의 왼쪽 위 칸", ok: (s, k, x) => block(k).every(n => IN.has(n) && !s[n] && !x.bans[n]), run: (s, k, x) => { block(k).forEach(n => set(s, n, x.me)); s["#" + k] = x.me; } }] },
+  big: { tier: "prism", name: "큰 돌", desc: "2×2칸짜리 큰 돌을 둔다. 4칸을 차지하지만 오목을 셀 때는 돌 1개로 친다. 한 칸이라도 없어지면 통째로 사라진다.",
+    steps: [{ say: "큰 돌의 왼쪽 위 칸", ok: (s, k, x) => block(k).every(n => IN.has(n) && !s[n] && !x.bans[n]), run: (s, k, x) => { for (const n of block(k)) { set(s, n, x.me); s["#" + n] = k; } } }] },
   flick2: { tier: "prism", name: "연속 알까기", desc: "알까기를 두 번 한다.", steps: [...flick, ...flick] },
   rain: { tier: "prism", name: "돌벼락", desc: "고른 5×5 안의 무작위 빈칸 3곳에 내 돌이 떨어진다.", steps: [{ ...center("떨어질 곳의 중심"), ok: (s, k) => within(k, 2).filter(n => !s[n]).length >= 3 }],
     finish: (s, x, next) => {
@@ -286,7 +298,7 @@ export const AUGS = {
         const [r, c] = rc(x.t[0]), [q, d] = rc(k);
         for (const n of square(x.t[0])) {
           const [a, b] = rc(n), to = cell(a - r + q, b - c + d);
-          if (s[n] === x.me && !s[to] && !x.bans[to]) set(s, to, x.me);
+          if (s[n] === x.me && (s["#" + n] ?? n) === n && !s[to] && !x.bans[to]) set(s, to, x.me);
         }
       } }] },
   shaky: { tier: "prism", name: "수전증", desc: "내 돌 1개를 둔다. 상대가 다음에 두는 돌은 고른 칸이나 그 옆 8칸 중 무작위 빈칸에 떨어진다.", steps: [PUT],
@@ -330,12 +342,15 @@ export function runSteps(g, id, targets) {
     const step = AUGS[id].steps[t.length];
     if (!step || !IN.has(k) || !step.ok(s, k, x())) return null;
     step.run(s, k, x());
+    settle(s);
     t.push(k);
   }
   return { s, x: x() };
 }
 
-const fiveAt = (s, k) => DIRS.map(d => runOf(s, k, d)).find(l => l.length >= 5) ?? null;
+// 큰 돌이 차지한 칸들은 한 줄에서 1개로 셈
+const countOf = (s, line) => new Set(line.map(k => s["#" + k] ?? k)).size;
+const fiveAt = (s, k) => DIRS.map(d => runOf(s, k, d)).find(l => countOf(s, l) >= 5) ?? null;
 function winningCells(board, c) {
   const s = { ...board };
   return ALL.filter(k => {
@@ -363,6 +378,7 @@ export function resolve(g, id, targets) {
   for (let tries = 0; ; tries++) {
     const { s, x } = runSteps(g, id, targets);
     finish?.(s, x, next);
+    settle(s);
     const why = whyNot(g, s);
     if (!why || !finish || tries === 30) return { s, why };
   }
@@ -388,6 +404,9 @@ function offersOf(seed, round, c, owned, tier) {
 const hasRenju = (g, c) => g.owned[other(c)].some(a => a.id === "renju");
 // 상대의 "너만 렌주룰" 때문에 c가 k에 둘 수 없는 이유
 function renjuBan(g, c, k) {
+  const real = { ...g.s, [k]: c }, five = fiveAt(real, k);
+  if (five && countOf(real, five) === 5) return null;
+  // shortcut: 3-3·4-4는 큰 돌을 두 칸으로 봄, 큰 돌과 너만 렌주룰이 함께 나온 판에서 금수가 어긋나면 banOf도 개수로 세게 바꾸기
   const s = {};
   for (const n of ALL) if (g.s[n]) s[n] = g.s[n] === c ? "b" : "x";
   const why = banOf(s, k);
@@ -400,7 +419,13 @@ export const newAugGame = seed => ({ seed, s: {}, line: null, turn: "b", bans: {
 // 한 수가 끝날 때마다 일어나는 일. 무언가 터졌으면 true. 저절로 바뀌는 돌로는 오목이 되지 않음
 function tick(g, s, turns, next, news) {
   let boom = false;
-  const turnInto = (k, c) => { const old = s[k]; s[k] = c; if (fiveAt(s, k)) { if (old) s[k] = old; else delete s[k]; return false; } return true; };
+  const turnInto = (k, c) => { 
+    const old = s[k];
+    recolor(s, k, c);
+    if (!unitOf(s, k).some(n => fiveAt(s, n))) return true;
+    if (old) recolor(s, k, old); else delete s[k];
+    return false;
+  };
   for (const k of ALL) {
     if (s["*" + k] <= turns) { square(k).forEach(n => del(s, n)); boom = true; }
     if (s["&" + k] <= turns) { delete s["&" + k]; within(k, 2).forEach(n => del(s, n)); boom = true; news.push("핵이 떨어졌어요!"); }
@@ -428,6 +453,7 @@ function tick(g, s, turns, next, news) {
     for (const k of shuffled(ALL.filter(n => !s[n]), next)) if (due && turnInto(k, other(debt.c))) due--;
     news.push("사채 이자가 나갔어요! 상대 돌 1개가 생겼어요.");
   }
+  settle(s);
   return boom;
 }
 
