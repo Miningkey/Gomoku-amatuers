@@ -418,7 +418,7 @@ function renjuBan(g, c, k) {
 }
 
 export const newAugGame = seed => ({ seed, s: {}, line: null, turn: "b", bans: {}, turns: 0, changed: [], note: null, boom: false, draft: null,
-  owned: { b: [], w: [] }, fresh: { b: [], w: [] }, fx: {}, shaky: {}, cheat: {}, debts: [], news: [], history: [], ids: 0 });
+  owned: { b: [], w: [] }, fresh: { b: [], w: [] }, fx: {}, shaky: {}, cheat: {}, debts: [], news: [], history: [], log: [], ids: 0 });
 
 // 한 수가 끝날 때마다 일어나는 일. 무언가 터졌으면 true. 저절로 바뀌는 돌로는 오목이 되지 않음
 function tick(g, s, turns, next, news) {
@@ -504,6 +504,7 @@ export function act(g, text) {
   const changed = [...new Set([...b === undefined ? [landed] : [], ...diff(g.s, s)])];
   g.fresh[c] = changed.filter(k => s[k] === c);
   g.history.push(g.s);
+  if (note) g.log.push({ ...note, turns });
   Object.assign(g, { s, bans, note, line, changed, boom, news, turn: foe, turns });
   after?.(g, c, next);
 }
