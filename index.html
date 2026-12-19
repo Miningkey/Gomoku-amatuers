@@ -79,6 +79,16 @@ input::placeholder { color:var(--dim); text-transform:none; }
 #board { transition:transform .6s; }
 #board.dizzy { transform:rotate(180deg); }
 #board.gray i.b, #board.gray i.w { background:#8d8f90; color:#8d8f90; }
+#board i.cat { background:none; box-shadow:none; font-size:clamp(18px, 5.6vw, 34px); z-index:1; }
+#board i.zombie { box-shadow:0 0 0 2px #4fd05a; }
+#board i.imp::before { content:""; position:absolute; inset:-2px; border:2px dashed #ff3b6b; border-radius:50%; }
+#board em { position:absolute; inset:0; z-index:2; display:grid; place-items:center; pointer-events:none; color:var(--red); font:700 13px/1 sans-serif; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
+#board.blur { filter:blur(5px); }
+#board.disco { animation:disco 1.2s linear infinite; }
+#board.disco i { animation:dance .45s ease-in-out infinite alternate; }
+@keyframes disco { to { filter:hue-rotate(360deg); } }
+@keyframes dance { from { transform:translateY(12%) rotate(-12deg); } to { transform:translateY(-18%) rotate(12deg); } }
+@media (prefers-reduced-motion:reduce) { #board.disco { animation-duration:12s; } #board.disco i { animation:none; } }
 #table .spam { position:absolute; z-index:2; width:38%; border-radius:12px; pointer-events:none; animation:spam 2.4s both; }
 @keyframes spam { 0% { transform:scale(0) rotate(-40deg); } 15%,80% { transform:rotate(var(--tilt)); opacity:1; } 100% { transform:rotate(var(--tilt)) translateY(40px); opacity:0; } }
 #board .can::after { content:""; position:absolute; inset:0; border-radius:50%; border:3px solid #2fd88a; }
@@ -181,7 +191,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebas
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import { getDatabase, ref, set, get, update, onValue, runTransaction, onDisconnect, remove, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
 
-import { N, ALL, AUGS, PIECES, TIERS, ROUND_TURNS, actKey, block, gameOf, other, resolve, runSteps } from "./rules.js?v=2"; // rules.js를 고치면 숫자를 올려 옛 캐시와 섞이지 않게
+import { N, ALL, AUGS, PIECES, TIERS, ROUND_TURNS, actKey, block, gameOf, other, resolve, runSteps } from "./rules.js?v=3"; // rules.js를 고치면 숫자를 올려 옛 캐시와 섞이지 않게
 
 const AWAY_MS = 30000; // 접속이 끊긴 뒤 이만큼 안 돌아오면 판이 엎어짐 (database.rules.json과 같은 값)
 const TAUNT = "병신! 하하"; // 진 사람 화면에 뜨는 말
@@ -199,9 +209,13 @@ const EMOTES = [
   { id: "boom", file: "boom.webp", name: "터져서 없어짐", sound: "boom" },
   { id: "stare", file: "stare.webp", name: "빤히" },
   { id: "gosu", file: "gosu.webp", name: "고수..." },
+  { id: "brilliant", file: "brilliant.svg", name: "탁월함", sound: "brilliant" },
+  { id: "blunder", file: "blunder.svg", name: "블런더", sound: "blunder" },
+  { id: "sponge", file: "sponge.svg", name: "스폰지밥", sound: "sponge" },
+  { id: "jerry", file: "jerry.svg", name: "제리 인사", sound: "jerry" },
 ];
 // 파일마다 녹음 크기가 달라서 맞춘 음량
-const SOUNDS = { move: 2.5, last: 1, bubble: 1, flip: 1, emote: 1, um: 1, gaekkul: 1, jwejwe: .6, boom: .5 };
+const SOUNDS = { move: 2.5, last: 1, bubble: 1, flip: 1, emote: 1, um: 1, gaekkul: 1, jwejwe: .6, boom: .5, brilliant: .9, blunder: .4, sponge: .6, jerry: 1 };
 
 const $ = id => document.getElementById(id);
 const ROOM_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -277,6 +291,7 @@ function aim(k) {
   const done = canPlay() && runSteps(game, skill.id, [...skill.targets, k]);
   if (!done) {
     if (isHidden(k)) $("msg").textContent = "여기엔 보이지 않는 돌이 있어요!";
+    else if (game.s["~" + k]) $("msg").textContent = "이건 가짜 돌이에요!";
     if (skill.id !== "go" || game.s[k] !== myColor()) return;
     // 움직일 기물을 바꾸거나, 같은 기물을 다시 눌러 취소
     const same = skill.targets[0] === k;
@@ -316,23 +331,26 @@ function render() {
   const step = skill && AUGS[skill.id].steps[skill.targets.length];
 
   const fx = !over && game.turns < game.fx?.[me]?.until && game.fx[me].type;
-  $("board").classList.toggle("dizzy", fx === "dizzy");
-  $("board").classList.toggle("gray", fx === "gray");
+  for (const type of ["dizzy", "gray", "disco", "blur"]) $("board").classList.toggle(type, fx === type);
   // 네 칸이 모두 그대로인 큰 돌만 하나로 그림
   const bigs = ALL.filter(k => s["#" + k] && block(k).every(n => s[n] === s["#" + k] && !s["@" + n]));
   const covered = new Set(bigs.flatMap(k => block(k).slice(1)));
 
   for (const [k, b] of Object.entries(cells)) {
-    const hidden = isHidden(k) && s[k] === game.s[k], color = hidden ? null : s[k] || (k === pick && me);
-    const isBig = bigs.includes(k), area = isBig ? block(k) : [k], piece = PIECES[s["@" + k]], fuse = s["*" + k];
-    const mark = area.some(n => win?.includes(n)) ? " win" : !skill && s[k] !== "x" && area.some(n => game.changed.includes(n)) ? " last" : "";
-    const html = color && !covered.has(k) ? `<i class="${color}${isBig ? " big" : ""}${piece ? " piece" : ""}${fuse ? " bomb" : ""}${s["?" + k] > game.turns ? " ghost" : ""}${k === pick ? " pick" : ""}${mark}">${piece ? piece + "\uFE0E" : fuse ? `💣<b>${Math.ceil((fuse - game.turns) / 2)}</b>` : ""}</i>` : "";
+    const hidden = isHidden(k) && s[k] === game.s[k], fake = s["~" + k]?.[0];
+    const color = hidden ? null : fake && !over ? fake : s[k] || (k === pick && me);
+    const isBig = bigs.includes(k), area = isBig ? block(k) : [k], piece = PIECES[s["@" + k]], fuse = s["*" + k], cat = s["c" + k], zombie = s["z" + k], nuke = s["&" + k];
+    const mark = area.some(n => win?.includes(n)) ? " win" : !skill && (s[k] !== "x" || fake) && area.some(n => game.changed.includes(n)) ? " last" : "";
+    // 가짜 돌과 임포스터는 만든 사람에게만 티가 남
+    const extra = `${cat ? " cat" : ""}${zombie ? " zombie" : ""}${fake && fake === me ? " ghost" : ""}${me && s["i" + k]?.[0] === me ? " imp" : ""}`;
+    const face = piece ? piece + "\uFE0E" : fuse ? `💣<b>${Math.ceil((fuse - game.turns) / 2)}</b>` : cat ? "🐱" : zombie ? "🧟" : "";
+    const html = (nuke ? `<em>☢${Math.ceil((nuke - game.turns) / 2)}</em>` : "") + (color && !covered.has(k) ? `<i class="${color}${extra}${isBig ? " big" : ""}${piece ? " piece" : ""}${fuse ? " bomb" : ""}${s["?" + k] > game.turns ? " ghost" : ""}${k === pick ? " pick" : ""}${mark}">${face}</i>` : "");
     if (b.html !== html) b.innerHTML = b.html = html; // 그대로인 돌을 다시 그리면 흩어지는 애니메이션이 반복됨
     b.classList.toggle("ban", !over && !!bans[k]);
     // 빈칸을 고르는 단계는 거의 전부가 대상이라 돌이나 옆 칸을 고를 때만 표시
     b.classList.toggle("can", !!step && !hidden && (!!s[k] || !!step.near) && step.ok(s, k, aimed.x));
-    b.classList.toggle("hit", skill ? skill.targets.includes(k) : !hidden && s[k] !== "b" && s[k] !== "w" && game.changed.includes(k));
-    b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? ({ b: "흑", w: "백", x: fuse ? "폭탄" : "벽" })[color] + (piece ?? "") + (k === pick ? " 선택됨" : "") : bans[k] ? "둘 수 없음" : "빈칸"}`);
+    b.classList.toggle("hit", skill ? skill.targets.includes(k) : !hidden && !fake && !cat && s[k] !== "b" && s[k] !== "w" && game.changed.includes(k));
+    b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? ({ b: "흑", w: "백", x: fuse ? "폭탄" : cat ? "고양이" : "벽" })[color] + (piece ?? "") + (k === pick ? " 선택됨" : "") : bans[k] ? "둘 수 없음" : "빈칸"}`);
   }
 
   // 관전자에게는 흑이 아래
@@ -411,9 +429,9 @@ function drawDraft(draft, me) {
   const key = offers ? draft.round + offers.join() + state.seed : "";
   if (box.key === key) return;
   box.key = key;
-  box.className = draft?.tier ?? "";
+  box.className = draft?.tiers[me] ?? "";
   if (!offers) return box.replaceChildren();
-  box.innerHTML = `<h2>${TIERS[draft.tier]} 증강</h2>` + offers.map(id => `<button class="card"><b>${AUGS[id].name}</b>${AUGS[id].desc}</button>`).join("") + `<button>판 보기</button>`;
+  box.innerHTML = `<h2>${TIERS[draft.tiers[me]]} 증강</h2>` + offers.map(id => `<button class="card"><b>${AUGS[id].name}</b>${AUGS[id].desc}</button>`).join("") + `<button>판 보기</button>`;
   box.querySelectorAll(".card").forEach((b, i) => b.onclick = () => attempt(() => set(ref(db, `omok/${room}/picks/${draft.round}${me}`), offers[i])));
   box.lastElementChild.onclick = e => { e.target.textContent = box.classList.toggle("peek") ? "증강 고르기" : "판 보기"; };
 }
@@ -496,6 +514,31 @@ function startPresence(id) {
   };
 }
 
+// 무궁화 꽃이 피었습니다: 내 차례가 시간을 넘기면 고르던 칸이나 무작위 빈칸에 둠
+const RUSH_SECONDS = 7;
+let rushTimer, rushTurn;
+function watchRush() {
+  const on = canPlay() && game.fx?.[myColor()]?.type === "rush" && game.turns < game.fx[myColor()].until;
+  const turn = on ? `${room}${state.seed}${game.turns}` : null;
+  if (turn === rushTurn) return;
+  clearInterval(rushTimer);
+  rushTurn = turn;
+  if (!on) return;
+  let left = RUSH_SECONDS;
+  const tick = () => {
+    if (rushTurn !== turn || room !== turn.slice(0, 6)) return clearInterval(rushTimer);
+    $("msg").textContent = `무궁화 꽃이 피었습니다... ${left}초!`;
+    if (left-- > 0) return;
+    clearInterval(rushTimer);
+    const free = ALL.filter(k => !game.s[k] && !game.bans[k]);
+    skill = null;
+    pick ??= free[Math.floor(Math.random() * free.length)];
+    put();
+  };
+  tick();
+  rushTimer = setInterval(tick, 1000);
+}
+
 // 친구가 나간 채로 시간이 지나면 남은 사람 쪽에서 판을 엎음
 function watchAway() {
   const gone = state.white && myColor() && !isOver() && isAway(opponent());
@@ -560,6 +603,8 @@ function showTalk(who, { text, emote }) {
   img.className = "emote";
   img.src = `emotes/${found.file}`;
   img.alt = found.name;
+  // 효과음이 길면 그동안 떠 있되, 판을 오래 가리지 않게 5초까지만
+  img.style.animationDuration = `${Math.min(Math.max(buffers[found.sound]?.duration ?? 0, 2.6), 5)}s`;
   img.onanimationend = () => img.remove();
   seat.append(img);
   play(found.sound || "emote", who);
@@ -600,6 +645,8 @@ async function enter() {
   unsubscribe?.();
   clearTimeout(awayTimer);
   stopPresence = awayTimer = unsubscribe = state = game = pick = skill = null;
+  clearInterval(rushTimer);
+  rushTurn = null;
   $("msg").textContent = "";
   for (const el of document.querySelectorAll(".bubble")) el.textContent = "";
   for (const el of document.querySelectorAll(".spam, .emote")) el.remove();
@@ -630,6 +677,7 @@ async function enter() {
       else if (game.turns > turns) {
         play(isOver() ? "last" : "move", "move");
         if (game.boom) play("boom", "boom");
+        $("msg").textContent = [...new Set(game.news)].join(" ");
         if (game.note?.id === "spam" && myColor() && game.note.who !== myColor()) rainEmotes(id);
         if (game.note) showBubble(seatOf(game.note.who === "b" ? state.black : state.white), `✨ ${AUGS[game.note.id].name}!`);
       }
@@ -638,6 +686,7 @@ async function enter() {
       watchAway();
       $("room").hidden = false;
       render();
+      watchRush();
     }, () => fail("방을 불러오지 못했어요."));
     unsubscribe = () => { offTalk(); offRoom(); };
   } catch (e) { console.error(e); if (room === id) fail("방을 불러오지 못했어요. Firebase 규칙을 확인해 주세요."); }

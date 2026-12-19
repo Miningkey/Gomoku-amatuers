@@ -84,8 +84,9 @@ export const TIERS = { silver: "실버", gold: "골드", prism: "프리즘" };
 export const PIECES = { N: "♞", K: "♚", B: "♝", R: "♜", Q: "♛" };
 
 // 돌에 딸린 정보는 판에 "기호+칸"으로 함께 저장해 복사·되돌리기가 저절로 되게 함
-// @ 체스 기물, ? 투명이 풀리는 수, * 폭탄이 터지는 수, # 큰 돌의 왼쪽 위 칸
-const TAGS = ["@", "?", "*"];
+// 돌을 따라다님: @ 체스 기물, ? 투명이 풀리는 수, * 폭탄이 터지는 수, z 좀비가 무는 수, i 임포스터 "주인+드러나는 수", c 고양이가 떠나는 수, ~ 가짜 돌 "주인+사라지는 수"
+// 칸에 남음: # 큰 돌의 왼쪽 위 칸, ! 지뢰, & 핵이 떨어지는 수
+const TAGS = ["@", "?", "*", "z", "i", "c", "~"];
 const del = (s, k) => { delete s[k]; for (const t of TAGS) delete s[t + k]; };
 const set = (s, k, v) => { del(s, k); s[k] = v; };
 const copy = (from, a, s, b) => { del(s, b); for (const t of ["", ...TAGS]) if (from[t + a]) s[t + b] = from[t + a]; };
@@ -157,6 +158,12 @@ const flick = [
 
 const prank = (type, turns) => (g, c) => { g.fx[other(c)] = { type, until: g.turns + turns * 2 }; };
 const UNDO = 6;
+const FAKE = { say: "가짜 돌을 놓을 빈칸", ok: wall.ok, run: (s, k, x) => { set(s, k, "x"); s["~" + k] = x.me + (x.turns + 9); } };
+const pulls = (s, k, x) => DIRS8.map(d => [d, ray(s, k, d)]).filter(([, n]) => n && s[n] === x.foe && gap(n, k) > 1);
+const isEdge = k => rc(k).filter(v => v === 0 || v === N - 1).length === 1;
+const inward = k => { const [r, c] = rc(k); return r === 0 ? [1, 0] : r === N - 1 ? [-1, 0] : c === 0 ? [0, 1] : [0, -1]; };
+const lineFrom = k => Array.from({ length: N }, (_, i) => shift(k, inward(k), i));
+const shuffled = (list, next) => list.map(v => [next(), v]).sort((a, b) => a[0] - b[0]).map(v => v[1]);
 
 export const AUGS = {
   // ── 실버
@@ -182,7 +189,18 @@ export const AUGS = {
   bishop: { tier: "silver", name: "비숍 소환", desc: "내 돌로 치는 비숍을 둔다. 내 차례에 돌을 두는 대신 대각선으로 움직일 수 있고, 상대 돌을 잡을 수 있다.", steps: summon("B") },
   dizzy: { tier: "silver", name: "어지러움", desc: "내 돌 1개를 둔다. 상대 화면의 판이 3수 동안 거꾸로 뒤집힌다.", steps: [PUT], after: prank("dizzy", 3) },
   gray: { tier: "silver", name: "흑백 논란", desc: "내 돌 1개를 둔다. 상대 화면에서 2수 동안 모든 돌이 같은 회색으로 보인다.", steps: [PUT], after: prank("gray", 2) },
+  cat: { tier: "silver", name: "고양이 난입", desc: "내 돌 1개를 두고 고양이를 푼다. 고양이는 한 수마다 무작위로 한 칸 걸으며 밟은 돌을 떨어뜨리고, 서로 5수 뒤에 떠난다.",
+    steps: [PUT, { say: "고양이를 놓을 빈칸", ok: wall.ok, run: (s, k, x) => { set(s, k, "x"); s["c" + k] = x.turns + 11; } }] },
   spam: { tier: "silver", name: "이모티콘 폭탄", desc: "내 돌 1개를 둔다. 상대 화면에 이모티콘이 쏟아져 판을 가린다.", steps: [PUT] },
+  mines: { tier: "silver", name: "지뢰찾기", desc: "내 돌 1개를 두고, 무작위 빈칸 20곳에 아무도 모르는 지뢰를 묻는다. 누구든 밟으면 그 돌이 사라진다.", steps: [PUT],
+    finish: (s, x, next) => { for (const k of shuffled(ALL.filter(n => !s[n]), next).slice(0, 20)) s["!" + k] = true; } },
+  rush: { tier: "silver", name: "무궁화 꽃", desc: "내 돌 1개를 둔다. 상대는 다음 3수를 각각 7초 안에 둬야 하고, 늦으면 아무 데나 놓인다.", steps: [PUT], after: prank("rush", 3) },
+  cheat: { tier: "silver", name: "쇼 미 더 머니", desc: "내 돌 1개를 둔다. 나는 다음 증강을 프리즘에서 뽑는다.", steps: [PUT], after: (g, c) => { g.cheat[c] = true; } },
+  hook: { tier: "silver", name: "로켓 손", desc: "내 돌과 같은 줄에 떨어져 있는 상대 돌을 내 돌 바로 옆으로 끌어오고, 내 돌 1개를 둔다.",
+    steps: [{ say: "손을 뻗을 내 돌", ok: (s, k, x) => s[k] === x.me && pulls(s, k, x).length > 0, run() {} },
+      { say: "끌어올 상대 돌", ok: (s, k, x) => pulls(s, x.t[0], x).some(p => p[1] === k), run: (s, k, x) => move(s, k, shift(x.t[0], pulls(s, x.t[0], x).find(p => p[1] === k)[0], 1)) }, PUT] },
+  disco: { tier: "silver", name: "디스코 타임", desc: "내 돌 1개를 둔다. 상대 화면의 판이 3수 동안 번쩍이고 돌이 춤춘다.", steps: [PUT], after: prank("disco", 3) },
+  blur: { tier: "silver", name: "안경 도둑", desc: "내 돌 1개를 둔다. 상대 화면의 판이 2수 동안 흐릿하게 보인다.", steps: [PUT], after: prank("blur", 2) },
 
   // ── 골드
   bomb: { tier: "gold", name: "폭탄", desc: "빈칸 하나를 골라 상하좌우에 붙은 돌과 벽을 모두 없앤다. 내 돌도 사라진다.",
@@ -202,10 +220,9 @@ export const AUGS = {
   flick: { tier: "gold", name: "알까기", desc: "내 돌을 튕겨 같은 줄의 돌을 맞히고 그 자리를 차지한다. 맞은 돌은 뒤의 돌을 밀어내고, 맨 끝 돌은 판 밖으로 떨어진다.", steps: flick },
   king: { tier: "gold", name: "킹 소환", desc: "내 돌로 치는 킹을 둔다. 내 차례에 돌을 두는 대신 옆으로 1칸 움직일 수 있고, 상대 돌을 잡을 수 있다.", steps: summon("K") },
   rook: { tier: "gold", name: "룩 소환", desc: "내 돌로 치는 룩을 둔다. 내 차례에 돌을 두는 대신 가로세로로 움직일 수 있고, 상대 돌을 잡을 수 있다.", steps: summon("R") },
-  queen: { tier: "gold", name: "퀸 소환", desc: "내 돌로 치는 퀸을 둔다. 내 차례에 돌을 두는 대신 8방향으로 움직일 수 있고, 상대 돌을 잡을 수 있다.", steps: summon("Q") },
   gravity: { tier: "gold", name: "중력", desc: "고른 가장자리 쪽으로 판을 기울여 모든 돌을 끝까지 떨어뜨리고, 내 돌 1개를 둔다.",
-    steps: [{ say: "기울일 쪽 가장자리", near: true, ok: (s, k) => rc(k).filter(v => v === 0 || v === N - 1).length === 1, run: (s, k) => {
-      const [r, c] = rc(k), dir = r === 0 ? [-1, 0] : r === N - 1 ? [1, 0] : c === 0 ? [0, -1] : [0, 1];
+    steps: [{ say: "기울일 쪽 가장자리", near: true, ok: (s, k) => isEdge(k), run: (s, k) => {
+      const dir = inward(k).map(v => -v);
       const depth = x => { const [q, d] = rc(x); return q * dir[0] + d * dir[1]; };
       for (const x of ALL.filter(x => s[x]).sort((a, b) => depth(b) - depth(a))) {
         let to = x;
@@ -225,6 +242,24 @@ export const AUGS = {
   ghost: { tier: "gold", name: "투명 돌", desc: "내 돌 1개를 둔다. 상대 화면에는 3수 동안 보이지 않는다.",
     steps: [{ ...PUT, run: (s, k, x) => { set(s, k, x.me); s["?" + k] = x.turns + 6; } }] },
   renju: { tier: "gold", name: "너만 렌주룰", desc: "남은 게임 동안 상대만 3-3, 4-4, 6목 금수를 지켜야 한다. (자동)", passive: true },
+  clone: { tier: "gold", name: "그림자 분신술", desc: "내 돌 1개를 두고, 상대에게는 진짜처럼 보이는 가짜 돌 2개를 놓는다. 가짜는 서로 4수 뒤에 사라진다.", steps: [PUT, FAKE, FAKE] },
+  gacha: { tier: "gold", name: "가챠", desc: "내 돌 1개를 두고, 모든 등급에서 무작위 증강 1개를 뽑는다.", steps: [PUT],
+    after: (g, c, next) => {
+      const id = shuffled(Object.keys(AUGS).filter(a => AUGS[a].tier && !g.owned[c].some(o => o.id === a)), next)[0];
+      if (!id) return;
+      g.owned[c].push({ id, used: false });
+      g.news.push(`가챠 결과: ${TIERS[AUGS[id].tier]} ${AUGS[id].name}!`);
+    } },
+  ball: { tier: "gold", name: "포획 볼", desc: "내 돌 1개를 두고, 상대 돌 1개에 볼을 던진다. 절반의 확률로 잡혀서 내 돌이 된다.", steps: [PUT, { ...erase, say: "볼을 던질 상대 돌", run() {} }],
+    finish: (s, x, next) => { if (next() < .5) s[x.t[1]] = x.me; } },
+  nuke: { tier: "gold", name: "핵 발사 감지", desc: "내 돌 1개를 두고 좌표를 찍는다. 서로 1수를 두면 핵이 떨어져 5×5 안의 모든 것이 사라진다.",
+    steps: [PUT, { say: "핵을 떨어뜨릴 중심", ok: () => true, run: (s, k, x) => { s["&" + k] = x.turns + 3; } }] },
+  zombie: { tier: "gold", name: "좀비", desc: "내 돌로 치는 좀비를 둔다. 서로 2수 뒤부터, 붙어 있는 상대 돌이 있으면 1개를 물어 내 돌로 만들고 좀비는 사라진다.",
+    steps: [{ ...PUT, run: (s, k, x) => { set(s, k, x.me); s["z" + k] = x.turns + 5; } }] },
+  loan: { tier: "gold", name: "사채", desc: "내 돌 2개를 둔다. 대신 서로 4수 뒤에 이자로 무작위 빈칸 1곳에 상대 돌이 놓인다.", steps: [put("첫 번째 돌"), put("두 번째 돌")],
+    after: (g, c) => { g.debts.push({ c, at: g.turns + 8 }); } },
+  pacman: { tier: "gold", name: "팩맨", desc: "고른 가장자리에서 출발해 맞은편까지 직진하며 상대 돌을 최대 2개 먹는다.",
+    steps: [{ say: "출발할 가장자리", near: true, ok: (s, k, x) => isEdge(k) && lineFrom(k).some(n => s[n] === x.foe), run: (s, k, x) => lineFrom(k).filter(n => s[n] === x.foe).slice(0, 2).forEach(n => del(s, n)) }] },
 
   // ── 프리즘
   double: { tier: "prism", name: "연속 두기", desc: "내 돌 2개를 원하는 곳에 둔다.", steps: [put("첫 번째 돌"), put("두 번째 돌")] },
@@ -256,6 +291,30 @@ export const AUGS = {
       } }] },
   shaky: { tier: "prism", name: "수전증", desc: "내 돌 1개를 둔다. 상대가 다음에 두는 돌은 고른 칸이나 그 옆 8칸 중 무작위 빈칸에 떨어진다.", steps: [PUT],
     after: (g, c) => { g.shaky[other(c)] = true; } },
+  queen: { tier: "prism", name: "퀸 소환", desc: "상대 돌 1개를 잡으며 그 자리에 퀸이 등장한다. 내 돌로 치고, 돌을 두는 대신 8방향으로 움직이며 상대 돌을 잡을 수 있다.",
+    steps: [{ say: "퀸이 잡을 상대 돌", ok: erase.ok, run: summon("Q")[0].run }] },
+  tetris: { tier: "prism", name: "테트리스", desc: "가로줄 하나를 통째로 지우고 위의 돌을 모두 한 칸씩 내린 뒤, 내 돌 1개를 둔다.",
+    steps: [{ say: "지울 가로줄의 아무 칸", ok: () => true, run: (s, k) => {
+      const old = { ...s };
+      for (const n of ALL) { const [r, c] = rc(n); if (r <= rc(k)[0]) { if (r) copy(old, cell(r - 1, c), s, n); else del(s, n); } }
+    } }, PUT] },
+  snap: { tier: "prism", name: "핑거 스냅", desc: "내 돌 1개를 두고 손가락을 튕긴다. 판 위의 돌이 양쪽 모두 무작위로 절반씩 사라진다.", steps: [PUT],
+    finish: (s, x, next) => {
+      for (const c of [x.me, x.foe]) { const all = ALL.filter(k => s[k] === c && k !== x.t[0]); for (const k of shuffled(all, next).slice(0, Math.ceil(all.length / 2))) del(s, k); }
+    } },
+  imposter: { tier: "prism", name: "임포스터", desc: "내 돌 1개를 두고, 상대 돌 1개를 몰래 임포스터로 만든다. 서로 3수 뒤 정체를 드러내고 내 돌이 된다.",
+    steps: [PUT, { ...erase, say: "임포스터로 만들 상대 돌", run: (s, k, x) => { s["i" + k] = x.me + (x.turns + 7); } }] },
+  steal: { tier: "prism", name: "소매치기", desc: "내 돌 1개를 두고, 상대가 아직 안 쓴 증강 1개를 무작위로 훔친다.", steps: [PUT],
+    cannot: g => !g.owned[other(g.turn)].some(a => !a.used) && "상대에게 훔칠 증강이 없어요.",
+    after: (g, c, next) => {
+      const loot = shuffled(g.owned[other(c)].filter(a => !a.used), next)[0];
+      g.owned[other(c)].splice(g.owned[other(c)].indexOf(loot), 1);
+      g.owned[c].push(loot);
+      g.news.push(`${AUGS[loot.id].name}, 훔쳤다!`);
+    } },
+  refill: { tier: "prism", name: "재장전", desc: "내 돌 1개를 두고, 이미 쓴 내 증강을 모두 다시 쓸 수 있게 한다.", steps: [PUT],
+    cannot: g => !g.owned[g.turn].some(a => a.used) && "아직 쓴 증강이 없어요.",
+    after: (g, c) => { for (const a of g.owned[c]) if (a.id !== "refill") a.used = false; } },
 
   // 뽑는 증강이 아니라 소환한 기물을 움직이는 행동
   go: { name: "기물 이동", desc: "돌을 두는 대신 기물을 움직인다.",
@@ -320,8 +379,8 @@ function random(seed) {
 
 // 등급은 회차마다 무작위, 두 사람은 같은 등급. 두 화면이 같은 결과를 계산하도록 방의 seed로만 뽑음
 const tierOf = (seed, round) => Object.keys(TIERS)[Math.floor(random(seed + round * 15485863)() * 3)];
-function offersOf(seed, round, c, owned) {
-  const next = random(seed + round * 7919 + (c === "b" ? 0 : 104729)), tier = tierOf(seed, round);
+function offersOf(seed, round, c, owned, tier) {
+  const next = random(seed + round * 7919 + (c === "b" ? 0 : 104729));
   const pool = Object.keys(AUGS).filter(id => AUGS[id].tier === tier && !owned.some(a => a.id === id));
   return pool.map(id => [next(), id]).sort((a, b) => a[0] - b[0]).slice(0, 3).map(x => x[1]);
 }
@@ -336,10 +395,45 @@ function renjuBan(g, c, k) {
 }
 
 export const newAugGame = seed => ({ seed, s: {}, line: null, turn: "b", bans: {}, turns: 0, changed: [], note: null, boom: false, draft: null,
-  owned: { b: [], w: [] }, fresh: { b: [], w: [] }, fx: {}, shaky: {}, history: [] });
+  owned: { b: [], w: [] }, fresh: { b: [], w: [] }, fx: {}, shaky: {}, cheat: {}, debts: [], news: [], history: [] });
+
+// 한 수가 끝날 때마다 일어나는 일. 무언가 터졌으면 true. 저절로 바뀌는 돌로는 오목이 되지 않음
+function tick(g, s, turns, next, news) {
+  let boom = false;
+  const turnInto = (k, c) => { const old = s[k]; s[k] = c; if (fiveAt(s, k)) { if (old) s[k] = old; else delete s[k]; return false; } return true; };
+  for (const k of ALL) {
+    if (s["*" + k] <= turns) { square(k).forEach(n => del(s, n)); boom = true; }
+    if (s["&" + k] <= turns) { delete s["&" + k]; within(k, 2).forEach(n => del(s, n)); boom = true; news.push("핵이 떨어졌어요!"); }
+    if (s["~" + k] && +s["~" + k].slice(1) <= turns) del(s, k);
+    const imposter = s["i" + k];
+    if (imposter && +imposter.slice(1) <= turns && (s[k] === imposter[0] || turnInto(k, imposter[0]))) { delete s["i" + k]; news.push("임포스터가 정체를 드러냈어요!"); }
+    const bite = s["z" + k];
+    if (bite <= turns) {
+      const victim = shuffled(square(k).filter(n => s[n] === other(s[k])), next).find(n => turnInto(n, s[k]));
+      if (victim) {
+        news.push("좀비가 돌을 물었어요!");
+        del(s, k);
+      }
+    }
+  }
+  for (const k of ALL.filter(n => s["c" + n])) {
+    if (s["c" + k] <= turns) { del(s, k); news.push("고양이가 떠났어요."); continue; }
+    const to = shuffled(square(k).filter(n => n !== k && s[n] !== "x"), next)[0];
+    if (!to) continue;
+    if (s[to]) news.push("고양이가 돌을 떨어뜨렸어요!");
+    move(s, k, to);
+  }
+  for (const debt of g.debts.filter(d => d.at === turns)) {
+    let due = 1;
+    for (const k of shuffled(ALL.filter(n => !s[n]), next)) if (due && turnInto(k, other(debt.c))) due--;
+    news.push("사채 이자가 나갔어요! 상대 돌 1개가 생겼어요.");
+  }
+  return boom;
+}
 
 export function act(g, text) {
-  const [c, a, b] = text.split(":"), foe = other(c);
+  const [c, a, b] = text.split(":"), foe = other(c), news = [];
+  let boom = false;
   if (c !== g.turn) return;
   let s, landed = a, bans = {}, note = null, line = null, after;
   if (b === undefined) {
@@ -351,7 +445,12 @@ export function act(g, text) {
     }
     s = { ...g.s };
     set(s, landed, c);
-    line = fiveAt(s, landed);
+    if (s["!" + landed]) {
+      del(s, landed);
+      delete s["!" + landed];
+      boom = true;
+      news.push("지뢰를 밟았어요!");
+    } else line = fiveAt(s, landed);
     const guard = line && g.owned[foe].find(x => x.id === "guard" && !x.used);
     if (guard) { guard.used = true; del(s, landed); line = null; note = { who: foe, id: "guard" }; }
   } else {
@@ -369,13 +468,13 @@ export function act(g, text) {
   }
   if (ALL.every(k => s[k] || bans[k])) bans = {}; // 둘 곳이 하나도 안 남으면 제한을 풂
   const turns = g.turns + 1;
-  let boom = false;
-  if (!line) for (const k of ALL) if (s["*" + k] <= turns) { square(k).forEach(x => del(s, x)); boom = true; }
+  const next = random(g.seed + turns * 48611);
+  if (!line) boom = tick(g, s, turns, next, news) || boom;
   const changed = [...new Set([...b === undefined ? [landed] : [], ...diff(g.s, s)])];
   g.fresh[c] = changed.filter(k => s[k] === c);
   g.history.push(g.s);
-  Object.assign(g, { s, bans, note, line, changed, boom, turn: foe, turns });
-  after?.(g, c);
+  Object.assign(g, { s, bans, note, line, changed, boom, news, turn: foe, turns });
+  after?.(g, c, next);
 }
 
 // 기록을 처음부터 다시 두어 현재 판을 만듦. 규칙에 어긋난 기록은 무시되므로 조작해도 효과가 없음
@@ -385,12 +484,14 @@ function augGame({ seed, acts = {}, picks = {} }) {
   for (let i = 0; !g.line; i++) {
     while (g.turns === round * ROUND_TURNS) {
       round++;
-      const draft = { round, tier: tierOf(seed, round) };
+      const draft = { round, tiers: {} };
       for (const c of ["b", "w"]) {
-        const offers = offersOf(seed, round, c, g.owned[c]), id = picks[round + c];
+        const tier = draft.tiers[c] = g.cheat[c] ? "prism" : tierOf(seed, round);
+        const offers = offersOf(seed, round, c, g.owned[c], tier), id = picks[round + c];
         if (id) g.owned[c].push({ id: offers.includes(id) ? id : offers[0], used: false });
         else if (offers.length) draft[c] = offers;
       }
+      g.cheat = {};
       if (draft.b || draft.w) { g.draft = draft; return g; }
     }
     const text = acts[actKey(i)];
