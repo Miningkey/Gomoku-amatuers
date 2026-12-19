@@ -69,6 +69,18 @@ input::placeholder { color:var(--dim); text-transform:none; }
 #board i.pick { opacity:.6; }
 #board i.last::after { content:""; position:absolute; inset:34%; border-radius:50%; background:var(--red); }
 #board i.x { inset:8%; border-radius:4px; background:#5d6b70; box-shadow:inset 0 0 0 2px #3c474b, 0 1px 2px #0007; }
+#board i { pointer-events:none; display:grid; place-items:center; font-style:normal; font-size:clamp(14px, 4.6vw, 27px); line-height:1; }
+#board i.b { color:#fff; } #board i.w { color:#222; }
+#board i.big { inset:3% -97% -97% 3%; z-index:1; }
+#board i.piece.last { box-shadow:0 0 0 2px var(--red); } #board i.piece.last::after { display:none; }
+#board i.ghost { opacity:.5; }
+#board i.bomb { background:#f3e6c8; font-size:clamp(11px, 3.4vw, 20px); color:#fff; }
+#board i.bomb b { position:absolute; right:-2px; bottom:-3px; padding:0 3px; border-radius:6px; background:var(--red); font-size:11px; line-height:14px; }
+#board { transition:transform .6s; }
+#board.dizzy { transform:rotate(180deg); }
+#board.gray i.b, #board.gray i.w { background:#8d8f90; color:#8d8f90; }
+#table .spam { position:absolute; z-index:2; width:38%; border-radius:12px; pointer-events:none; animation:spam 2.4s both; }
+@keyframes spam { 0% { transform:scale(0) rotate(-40deg); } 15%,80% { transform:rotate(var(--tilt)); opacity:1; } 100% { transform:rotate(var(--tilt)) translateY(40px); opacity:0; } }
 #board .can::after { content:""; position:absolute; inset:0; border-radius:50%; border:3px solid #2fd88a; }
 #board .hit { box-shadow:inset 0 0 0 2px var(--red); }
 #board i.win { box-shadow:0 0 0 3px var(--red); }
@@ -97,8 +109,8 @@ details h2, details b { color:var(--tier); }
 .augs button { flex:none; min-height:44px; padding:0 10px; border-color:var(--tier); color:var(--tier); font-size:14px; }
 .augs .used { opacity:.4; text-decoration:line-through; }
 .augs .on { background:var(--tier); color:#1b2b2a; font-weight:700; }
-#draft { position:absolute; inset:0; z-index:1; display:flex; flex-direction:column; justify-content:center; gap:8px; padding:12px; border-radius:4px; background:#14292af2; text-align:center; }
-#draft.peek { inset:auto 0 0; }
+#draft { position:absolute; inset:0 0 auto; min-height:100%; z-index:1; display:flex; flex-direction:column; justify-content:center; gap:8px; padding:12px; border-radius:4px; background:#14292af2; text-align:center; }
+#draft.peek { inset:auto 0 0; min-height:0; }
 #draft.peek > :not(:last-child) { display:none; }
 #draft h2 { margin:0; font-size:18px; color:var(--tier); }
 #draft .card { min-height:72px; padding:8px 12px; border:2px solid var(--tier); font-size:14px; line-height:1.35; }
@@ -169,7 +181,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebas
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import { getDatabase, ref, set, get, update, onValue, runTransaction, onDisconnect, remove, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
 
-import { N, ALL, AUGS, TIERS, ROUND_TURNS, actKey, gameOf, other, runSteps, whyNot } from "./rules.js";
+import { N, ALL, AUGS, PIECES, TIERS, ROUND_TURNS, actKey, block, gameOf, other, resolve, runSteps } from "./rules.js?v=2"; // rules.js를 고치면 숫자를 올려 옛 캐시와 섞이지 않게
 
 const AWAY_MS = 30000; // 접속이 끊긴 뒤 이만큼 안 돌아오면 판이 엎어짐 (database.rules.json과 같은 값)
 const TAUNT = "병신! 하하"; // 진 사람 화면에 뜨는 말
@@ -240,8 +252,19 @@ ALL.forEach((k, i) => {
   $("board").append(b);
 });
 
+// 상대가 둔 투명 돌
+const isHidden = k => !!myColor() && !isOver() && game.s[k] !== myColor() && game.s["?" + k] > game.turns;
+const canUse = id => id === "go" || unused(id);
+
 function tap(k) {
-  if (!canPlay() || game.s[k]) return;
+  if (!canPlay()) return;
+  if (isHidden(k)) return $("msg").textContent = "여기엔 보이지 않는 돌이 있어요!";
+  if (game.s[k] === myColor() && game.s["@" + k]) {
+    skill = { id: "go", targets: [k] };
+    $("msg").textContent = AUGS.go.desc;
+    return render();
+  }
+  if (game.s[k]) return;
   $("msg").textContent = game.bans[k] ?? "";
   if (game.bans[k]) return;
   if (pick === k) return put();
@@ -252,10 +275,18 @@ function tap(k) {
 // 증강 대상 고르기
 function aim(k) {
   const done = canPlay() && runSteps(game, skill.id, [...skill.targets, k]);
-  if (!done) return;
+  if (!done) {
+    if (isHidden(k)) $("msg").textContent = "여기엔 보이지 않는 돌이 있어요!";
+    if (skill.id !== "go" || game.s[k] !== myColor()) return;
+    // 움직일 기물을 바꾸거나, 같은 기물을 다시 눌러 취소
+    const same = skill.targets[0] === k;
+    skill = null;
+    if (!same) tap(k);
+    return render();
+  }
   $("msg").textContent = AUGS[skill.id].desc;
   if (done.x.t.length === AUGS[skill.id].steps.length) {
-    const why = whyNot(game, done.s);
+    const { why } = resolve(game, skill.id, done.x.t);
     if (why) { $("msg").textContent = `${why} 다시 골라 주세요.`; skill.targets = []; return render(); }
   }
   skill.targets = done.x.t;
@@ -280,19 +311,28 @@ function render() {
   const winner = winnerOf(), flipped = !win && !!flip, friendAway = !!me && isAway(opponent());
   $("board").classList.toggle("flipped", flipped);
   if (!canPlay() || game.s[pick]) pick = null;
-  if (!canPlay() || !unused(skill?.id)) skill = null;
+  if (!canPlay() || !canUse(skill?.id)) skill = null;
   const aimed = skill && runSteps(game, skill.id, skill.targets), s = aimed ? aimed.s : game.s;
   const step = skill && AUGS[skill.id].steps[skill.targets.length];
 
+  const fx = !over && game.turns < game.fx?.[me]?.until && game.fx[me].type;
+  $("board").classList.toggle("dizzy", fx === "dizzy");
+  $("board").classList.toggle("gray", fx === "gray");
+  // 네 칸이 모두 그대로인 큰 돌만 하나로 그림
+  const bigs = ALL.filter(k => s["#" + k] && block(k).every(n => s[n] === s["#" + k] && !s["@" + n]));
+  const covered = new Set(bigs.flatMap(k => block(k).slice(1)));
+
   for (const [k, b] of Object.entries(cells)) {
-    const color = s[k] || (k === pick && me);
-    const html = color ? `<i class="${color}${k === pick ? " pick" : ""}${win?.includes(k) ? " win" : !skill && s[k] !== "x" && game.changed.includes(k) ? " last" : ""}"></i>` : "";
+    const hidden = isHidden(k) && s[k] === game.s[k], color = hidden ? null : s[k] || (k === pick && me);
+    const isBig = bigs.includes(k), area = isBig ? block(k) : [k], piece = PIECES[s["@" + k]], fuse = s["*" + k];
+    const mark = area.some(n => win?.includes(n)) ? " win" : !skill && s[k] !== "x" && area.some(n => game.changed.includes(n)) ? " last" : "";
+    const html = color && !covered.has(k) ? `<i class="${color}${isBig ? " big" : ""}${piece ? " piece" : ""}${fuse ? " bomb" : ""}${s["?" + k] > game.turns ? " ghost" : ""}${k === pick ? " pick" : ""}${mark}">${piece ? piece + "\uFE0E" : fuse ? `💣<b>${Math.ceil((fuse - game.turns) / 2)}</b>` : ""}</i>` : "";
     if (b.html !== html) b.innerHTML = b.html = html; // 그대로인 돌을 다시 그리면 흩어지는 애니메이션이 반복됨
     b.classList.toggle("ban", !over && !!bans[k]);
     // 빈칸을 고르는 단계는 거의 전부가 대상이라 돌이나 옆 칸을 고를 때만 표시
-    b.classList.toggle("can", !!step && (!!s[k] || !!step.near) && step.ok(s, k, aimed.x));
-    b.classList.toggle("hit", skill ? skill.targets.includes(k) : s[k] !== "b" && s[k] !== "w" && game.changed.includes(k));
-    b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? ({ b: "흑", w: "백", x: "벽" })[color] + (k === pick ? " 선택됨" : "") : bans[k] ? "둘 수 없음" : "빈칸"}`);
+    b.classList.toggle("can", !!step && !hidden && (!!s[k] || !!step.near) && step.ok(s, k, aimed.x));
+    b.classList.toggle("hit", skill ? skill.targets.includes(k) : !hidden && s[k] !== "b" && s[k] !== "w" && game.changed.includes(k));
+    b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? ({ b: "흑", w: "백", x: fuse ? "폭탄" : "벽" })[color] + (piece ?? "") + (k === pick ? " 선택됨" : "") : bans[k] ? "둘 수 없음" : "빈칸"}`);
   }
 
   // 관전자에게는 흑이 아래
@@ -317,7 +357,7 @@ function render() {
     draft ? (me && draft[me] ? "증강을 하나 고르세요" : `${nameOf(me ? other(me) : draft.b ? "b" : "w")} 증강 고르는 중`) :
     skill ? (step ? `${AUGS[skill.id].name}: ${step.say} (${skill.targets.length + 1}/${AUGS[skill.id].steps.length})` : `${AUGS[skill.id].name}, 이대로 쓸까요?`) :
     !me ? `관전 중, ${nameOf(turn())} 차례${untilDraft}` :
-    (turn() === me ? "내 차례예요" : `${nameOf(turn())} 생각 중이에요`) + untilDraft;
+    (turn() === me ? (game.shaky?.[me] ? "손이 떨려요! 내 차례" : "내 차례예요") : `${nameOf(turn())} 생각 중이에요`) + untilDraft;
 
   $("taunt").textContent = TAUNT;
   $("taunt").hidden = !winner || !me || winner === me;
@@ -325,7 +365,7 @@ function render() {
   $("share").hidden = !!white;
   $("put").hidden = !white || !me || over;
   $("put").disabled = skill ? !!step : !pick;
-  $("put").textContent = skill ? "증강 쓰기" : "여기에 두기";
+  $("put").textContent = skill ? (skill.id === "go" ? "움직이기" : "증강 쓰기") : "여기에 두기";
   $("cancel").hidden = !skill;
   $("again").hidden = !over || !me;
   $("again").disabled = friendAway;
@@ -349,12 +389,14 @@ const unused = id => game.owned?.[myColor()]?.some(a => a.id === id && !a.used);
 
 function drawAugs(box, c, mine) {
   box.replaceChildren(...[...game.owned?.[c] ?? []].sort((a, b) => a.used - b.used).map(({ id, used }) => {
-    const b = document.createElement("button"), { name, desc, tier, passive } = AUGS[id];
+    const b = document.createElement("button"), { name, desc, tier, passive, cannot } = AUGS[id];
     b.textContent = name;
     b.className = `${tier}${used ? " used" : ""}${mine && skill?.id === id ? " on" : ""}`;
     b.onclick = () => {
       $("msg").textContent = `${name}: ${desc}${used ? " (사용함)" : ""}`;
       if (!mine || used || passive || !canPlay()) return;
+      const why = cannot?.(game);
+      if (why) return $("msg").textContent = `${name}: ${why}`;
       skill = skill?.id === id ? null : { id, targets: [] };
       pick = null;
       render();
@@ -385,8 +427,8 @@ const put = () => attempt(() => {
 $("put").onclick = put;
 $("cancel").onclick = () => { skill = null; $("msg").textContent = ""; render(); };
 
-$("auglist").innerHTML = `<p>금수 없이 다섯 개 이상 이으면 이겨요. 시작할 때, 그리고 서로 8수를 둘 때마다 후보 3개 중 하나를 골라요. 증강은 한 번씩만 쓸 수 있고, 쓰면 그 차례에는 돌을 따로 둘 수 없어요. 증강으로 내 4나 오목을 바로 만들 수는 없어요.</p>` +
-  Object.entries(TIERS).map(([tier, label], i) => `<div class="${tier}"><h2>${label} (${["시작할 때", "8수 뒤", "16수 뒤부터"][i]})</h2>` +
+$("auglist").innerHTML = `<p>금수 없이 다섯 개 이상 이으면 이겨요. 시작할 때, 그리고 서로 8수를 둘 때마다 후보 3개 중 하나를 골라요. 등급은 매번 무작위고, 두 사람은 항상 같은 등급에서 골라요. 증강은 한 번씩만 쓸 수 있고, 쓰면 그 차례에는 돌을 따로 둘 수 없어요. 증강으로 내 4나 오목을 바로 만들 수는 없어요.</p>` +
+  Object.entries(TIERS).map(([tier, label]) => `<div class="${tier}"><h2>${label}</h2>` +
     Object.values(AUGS).filter(a => a.tier === tier).map(a => `<p><b>${a.name}</b> ${a.desc}</p>`).join("") + `</div>`).join("");
 
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] + 1;
@@ -523,6 +565,20 @@ function showTalk(who, { text, emote }) {
   play(found.sound || "emote", who);
 }
 
+// 이모티콘 폭탄을 맞은 사람 화면에만 쏟아짐
+function rainEmotes(id, count = 16) {
+  if (room !== id || !count) return;
+  const { file, sound } = EMOTES[Math.floor(Math.random() * EMOTES.length)], img = new Image();
+  img.className = "spam";
+  img.src = `emotes/${file}`;
+  img.alt = "";
+  img.style.cssText = `left:${Math.random() * 62}%; top:${Math.random() * 62}%; --tilt:${Math.random() * 50 - 25}deg`;
+  img.onanimationend = () => img.remove();
+  $("table").append(img);
+  play(sound || "emote", `spam${count % 3}`);
+  setTimeout(rainEmotes, 350, id, count - 1);
+}
+
 function listenTalk(id) {
   let seen;
   return onValue(ref(db, `talk/${id}`), snap => {
@@ -546,6 +602,7 @@ async function enter() {
   stopPresence = awayTimer = unsubscribe = state = game = pick = skill = null;
   $("msg").textContent = "";
   for (const el of document.querySelectorAll(".bubble")) el.textContent = "";
+  for (const el of document.querySelectorAll(".spam, .emote")) el.remove();
   const id = room = next;
   $("home").hidden = !!id;
   $("room").hidden = true;
@@ -572,6 +629,8 @@ async function enter() {
       if (before && state.flip && !before.flip) play("flip", "move");
       else if (game.turns > turns) {
         play(isOver() ? "last" : "move", "move");
+        if (game.boom) play("boom", "boom");
+        if (game.note?.id === "spam" && myColor() && game.note.who !== myColor()) rainEmotes(id);
         if (game.note) showBubble(seatOf(game.note.who === "b" ? state.black : state.white), `✨ ${AUGS[game.note.id].name}!`);
       }
       if (myColor()) stopPresence ??= startPresence(id);
