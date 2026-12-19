@@ -74,7 +74,7 @@ function renjuGame(moves) {
     const why = !s[k] && banOf(s, k);
     if (why) bans[k] = `${why} 금수 자리예요.`;
   }
-  return { s, line, turn, bans, turns: moves.length / 2, changed: moves ? [moves.slice(-2)] : [] };
+  return { s, line, turn, bans, news: [], turns: moves.length / 2, changed: moves ? [moves.slice(-2)] : [] };
 }
 
 // ───────── 증강 ─────────
@@ -84,9 +84,9 @@ export const TIERS = { silver: "실버", gold: "골드", prism: "프리즘" };
 export const PIECES = { N: "♞", K: "♚", B: "♝", R: "♜", Q: "♛" };
 
 // 돌에 딸린 정보는 판에 "기호+칸"으로 함께 저장해 복사·되돌리기가 저절로 되게 함
-// 돌을 따라다님: @ 체스 기물, ? 투명이 풀리는 수, * 폭탄이 터지는 수, z 좀비가 무는 수, i 임포스터 "주인+드러나는 수", c 고양이가 떠나는 수, ~ 가짜 돌 "주인+사라지는 수", # 큰 돌의 왼쪽 위 칸(네 칸 모두에 저장)
+// 돌을 따라다님: @ 체스 기물, ? 투명이 풀리는 수, * 폭탄이 터지는 수, z 좀비가 무는 수, i 임포스터 "주인+드러나는 수", c 고양이가 떠나는 수, ~ 가짜 돌 "주인+사라지는 수", # 큰 돌의 왼쪽 위 칸(네 칸 모두에 저장), n 돌의 고유 번호(화면이 이동을 따라가는 데 씀)
 // 칸에 남음: ! 지뢰, & 핵이 떨어지는 수
-const TAGS = ["@", "?", "*", "z", "i", "c", "~", "#"];
+const TAGS = ["@", "?", "*", "z", "i", "c", "~", "#", "n"];
 const del = (s, k) => { delete s[k]; for (const t of TAGS) delete s[t + k]; };
 const set = (s, k, v) => { del(s, k); s[k] = v; };
 const copy = (from, a, s, b) => { del(s, b); for (const t of ["", ...TAGS]) if (from[t + a]) s[t + b] = from[t + a]; };
@@ -128,8 +128,8 @@ const put = (say, ok = () => true) => ({ say, ok: (s, k, x) => !s[k] && !x.bans[
 const PUT = put("내 돌을 둘 빈칸");
 const wall = { say: "벽을 세울 빈칸", ok: (s, k) => !s[k], run: (s, k) => set(s, k, "x") };
 const erase = { say: "없앨 상대 돌", ok: (s, k, x) => s[k] === x.foe, run: del };
-const lift = { say: "옮길 내 돌", ok: (s, k, x) => s[k] === x.me, run: (s, k) => { s.hand = s["@" + k]; del(s, k); } };
-const drop = { ...put("옮겨 놓을 빈칸", (s, k, x) => k !== x.t.at(-1)), run: (s, k, x) => { set(s, k, x.me); if (s.hand) s["@" + k] = s.hand; delete s.hand; } };
+const lift = { say: "옮길 내 돌", ok: (s, k, x) => s[k] === x.me, run: (s, k) => { s.hand = ["@", "n"].map(t => [t, s[t + k]]); del(s, k); } };
+const drop = { ...put("옮겨 놓을 빈칸", (s, k, x) => k !== x.t.at(-1)), run: (s, k, x) => { set(s, k, x.me); for (const [t, v] of s.hand) if (v) s[t + k] = v; delete s.hand; } };
 const lonely = (s, k, x) => !square(k).some(n => s[n] === x.me);
 const center = say => ({ say, ok: () => true, run() {} });
 
@@ -152,19 +152,23 @@ const summon = piece => [{ ...PUT, say: "소환할 빈칸", run: (s, k, x) => { 
 
 // 알까기: 맞은 돌이 다음 돌을 밀어내며 이어지고, 맨 끝 돌은 판 밖으로 떨어짐. 벽이 있으면 그 앞에서 멈춤
 const hits = (s, k) => DIRS8.map(d => [d, ray(s, k, d)]).filter(([, n]) => n && isStone(s[n]));
+// 튕긴 돌부터 차례로 [{ from, to }], to가 null이면 판 밖
+export function flickMoves(s, from, k) {
+  const dir = hits(s, from).find(h => h[1] === k)[0], back = [-dir[0], -dir[1]], chain = [from], moves = [];
+  let end = ray(s, from, dir);
+  while (end && isStone(s[end])) { chain.push(end); end = ray(s, end, dir); }
+  for (const stone of chain.reverse()) {
+    const to = end && shift(end, back, 1);
+    moves.unshift({ from: stone, to, dir });
+    // 앞 돌이 비켜난 자리까지 따라 들어가고, 앞 돌이 못 움직였으면 그 앞에서 멈춤
+    end = to === stone ? stone : shift(stone, dir, 1);
+  }
+  return moves;
+}
 const flick = [
   { say: "튕길 내 돌", ok: (s, k, x) => s[k] === x.me && hits(s, k).length > 0, run() {} },
   { say: "맞힐 돌", ok: (s, k, x) => hits(s, x.t.at(-1)).some(h => h[1] === k), run: (s, k, x) => {
-    const from = x.t.at(-1), dir = hits(s, from).find(h => h[1] === k)[0], back = [-dir[0], -dir[1]], chain = [from];
-    let end = ray(s, from, dir);
-    while (end && isStone(s[end])) { chain.push(end); end = ray(s, end, dir); }
-    for (const stone of chain.reverse()) {
-      const to = end && shift(end, back, 1);
-      if (!to) del(s, stone);
-      else if (to !== stone) move(s, stone, to);
-      // 앞 돌이 비켜난 자리까지 따라 들어가고, 앞 돌이 못 움직였으면 그 앞에서 멈춤
-      end = to === stone ? stone : shift(stone, dir, 1);
-    }
+    for (const { from, to } of flickMoves(s, x.t.at(-1), k).reverse()) if (!to) del(s, from); else if (to !== from) move(s, from, to);
   } },
 ];
 
@@ -206,7 +210,7 @@ export const AUGS = {
   spam: { tier: "silver", name: "이모티콘 폭탄", desc: "내 돌 1개를 둔다. 상대 화면에 이모티콘이 쏟아져 판을 가린다.", steps: [PUT] },
   mines: { tier: "silver", name: "지뢰찾기", desc: "내 돌 1개를 두고, 무작위 빈칸 20곳에 아무도 모르는 지뢰를 묻는다. 누구든 밟으면 그 돌이 사라진다.", steps: [PUT],
     finish: (s, x, next) => { for (const k of shuffled(ALL.filter(n => !s[n]), next).slice(0, 20)) s["!" + k] = true; } },
-  rush: { tier: "silver", name: "무궁화 꽃", desc: "내 돌 1개를 둔다. 상대는 다음 3수를 각각 7초 안에 둬야 하고, 늦으면 아무 데나 놓인다.", steps: [PUT], after: prank("rush", 3) },
+  rush: { tier: "silver", name: "무궁화 꽃", desc: "내 돌 1개를 둔다. 상대는 다음 3수를 각각 8초 안에 둬야 하고, 늦으면 아무 데나 놓인다.", steps: [PUT], after: prank("rush", 3) },
   cheat: { tier: "silver", name: "쇼 미 더 머니", desc: "내 돌 1개를 둔다. 나는 다음 증강을 프리즘에서 뽑는다.", steps: [PUT], after: (g, c) => { g.cheat[c] = true; } },
   hook: { tier: "silver", name: "로켓 손", desc: "내 돌과 같은 줄에 떨어져 있는 상대 돌을 내 돌 바로 옆으로 끌어오고, 내 돌 1개를 둔다.",
     steps: [{ say: "손을 뻗을 내 돌", ok: (s, k, x) => s[k] === x.me && pulls(s, k, x).length > 0, run() {} },
@@ -414,7 +418,7 @@ function renjuBan(g, c, k) {
 }
 
 export const newAugGame = seed => ({ seed, s: {}, line: null, turn: "b", bans: {}, turns: 0, changed: [], note: null, boom: false, draft: null,
-  owned: { b: [], w: [] }, fresh: { b: [], w: [] }, fx: {}, shaky: {}, cheat: {}, debts: [], news: [], history: [] });
+  owned: { b: [], w: [] }, fresh: { b: [], w: [] }, fx: {}, shaky: {}, cheat: {}, debts: [], news: [], history: [], ids: 0 });
 
 // 한 수가 끝날 때마다 일어나는 일. 무언가 터졌으면 true. 저절로 바뀌는 돌로는 오목이 되지 않음
 function tick(g, s, turns, next, news) {
@@ -490,12 +494,13 @@ export function act(g, text) {
     after = aug.after;
     if (aug.lock) for (const k of lockedBy(g.s, s, foe)) bans[k] = "방금 지워진 자리라 이번 차례에는 둘 수 없어요.";
     if (aug.leash) for (const k of ALL) if (!s[k] && gap(k, targets[0]) > 2) bans[k] = "이번 차례에는 5×5 안에만 둘 수 있어요.";
-    if (a !== "go") note = { who: c, id: a };
+    if (a !== "go") note = { who: c, id: a, t: targets };
   }
   if (ALL.every(k => s[k] || bans[k])) bans = {}; // 둘 곳이 하나도 안 남으면 제한을 풂
   const turns = g.turns + 1;
   const next = random(g.seed + turns * 48611);
   if (!line) boom = tick(g, s, turns, next, news) || boom;
+  for (const k of ALL) if (s[k]) s["n" + k] ??= ++g.ids;
   const changed = [...new Set([...b === undefined ? [landed] : [], ...diff(g.s, s)])];
   g.fresh[c] = changed.filter(k => s[k] === c);
   g.history.push(g.s);
