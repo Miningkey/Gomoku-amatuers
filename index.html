@@ -242,7 +242,7 @@ ALL.forEach((k, i) => {
 
 function tap(k) {
   if (!canPlay() || game.s[k]) return;
-  $("msg").textContent = game.bans[k] ? `${game.bans[k]} 금수 자리예요.` : "";
+  $("msg").textContent = game.bans[k] ?? "";
   if (game.bans[k]) return;
   if (pick === k) return put();
   pick = k;
@@ -292,7 +292,7 @@ function render() {
     // 빈칸을 고르는 단계는 거의 전부가 대상이라 돌이나 옆 칸을 고를 때만 표시
     b.classList.toggle("can", !!step && (!!s[k] || !!step.near) && step.ok(s, k, aimed.x));
     b.classList.toggle("hit", skill ? skill.targets.includes(k) : s[k] !== "b" && s[k] !== "w" && game.changed.includes(k));
-    b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? ({ b: "흑", w: "백", x: "벽" })[color] + (k === pick ? " 선택됨" : "") : bans[k] ? "금수" : "빈칸"}`);
+    b.setAttribute("aria-label", `${k.charCodeAt(0) - 64}행 ${k.charCodeAt(1) - 96}열 ${color ? ({ b: "흑", w: "백", x: "벽" })[color] + (k === pick ? " 선택됨" : "") : bans[k] ? "둘 수 없음" : "빈칸"}`);
   }
 
   // 관전자에게는 흑이 아래
